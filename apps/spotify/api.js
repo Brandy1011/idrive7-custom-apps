@@ -666,6 +666,7 @@ class SpotifyClient {
                         return resolve(false);
                     }
                     if (parsed && parsed.access_token) {
+                        if (this.refreshToken !== usedRefreshToken) return resolve(false); // logged out / re-paired meanwhile
                         this.token = parsed.access_token;
                         this.expiresAt = Date.now() + ((parsed.expires_in || 3600) * 1000);
                         // Spotify may rotate the refresh token; otherwise the old one stays valid
@@ -1375,7 +1376,7 @@ class SpotifyClient {
         const q = this._losslessQueue;
         if (!q || idx < 0 || !q.list[idx]) return this._stopLossless().then(() => { this.isPlaying = false; });
         q.history = q.history || [];
-        if (idx !== q.index) q.history.push(q.index);
+        if (idx !== q.index) { q.history.push(q.index); if (q.history.length > 100) q.history.splice(0, q.history.length - 100); }
         if (q.playlist) return this.playTrack(q.playlist, idx);
         return this._playLosslessFirst(q.list, idx, null,
             () => this._connectPlayQueued(q.list[idx]));
@@ -1385,8 +1386,8 @@ class SpotifyClient {
     upNextTracks() {
         if (this.losslessMode && this._losslessQueue) {
             const q = this._losslessQueue;
-            const rest = q.list.slice(q.index + 1);
-            return this.repeat === 'context' ? rest.concat(q.list.slice(0, q.index + 1)) : rest;
+            const rest = q.list.slice(q.index + 1, q.index + 21);
+            return this.repeat === 'context' && rest.length < 20 ? rest.concat(q.list.slice(0, Math.min(q.index + 1, 20 - rest.length))) : rest;
         }
         return this.remoteQueue || [];
     }

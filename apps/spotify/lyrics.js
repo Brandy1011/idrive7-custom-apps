@@ -15,7 +15,7 @@ const { KugouLyrics } = require('./kugou_lyrics.js');
 const { BiniLyrics } = require('./bini_lyrics.js');
 const { toSimplified } = require('./simplify.js');
 
-const NAMES = { qishui: '汽水', qq: 'QQ', 'qq-lrc': 'QQ', netease: '网易云', kugou: '酷狗',
+const NAMES = { qishui: '汽水', qq: 'QQ', 'qq-lrc': 'QQ', 'qq-qrc': 'QQ', netease: '网易云', 'netease-yrc': '网易云', 'netease-lrc': '网易云', kugou: '酷狗',
     'kugou-krc': '酷狗', 'kugou-lrc': '酷狗', bini: '苹果', 'bini-word': '苹果', 'bini-line': '苹果' };
 
 class LyricsChain {
@@ -80,7 +80,7 @@ class LyricsChain {
                 this.lines = held.lines
                     .filter((l) => l && isFinite(l.t) && l.t >= 0 && l.text)
                     .map((l) => ({ t: l.t, text: toSimplified(l.text),
-                        words: (l.words || []).filter((w) => w && isFinite(w.t) && w.text)
+                        words: (Array.isArray(l.words) ? l.words.slice(0, 200) : []).filter((w) => w && isFinite(w.t) && w.text)
                             .map((w) => ({ t: w.t, d: w.d || 0, text: toSimplified(w.text) }))
                             .sort((a, b) => a.t - b.t) }))
                     .sort((a, b) => a.t - b.t);

@@ -171,7 +171,9 @@ class AlbumArtManager {
         this.onLoaded = onLoaded || null;
         this.cache = new Map(); // url -> { width, height, data }
         this.currentUrl = null;
+        this.shownUrl = null;
         this.loadingUrl = null;
+        this.pendingUrl = null;
         this.hasArt = false;
         this.failed = new Map(); // url -> time it may be tried again
         this.queueUrls = [];     // the next songs' covers, nearest first
@@ -186,6 +188,24 @@ class AlbumArtManager {
         this._lastThumbKey = '';
     }
 
+    _cacheSet(url, img) {
+        const clean = { width: img.width, height: img.height, data: img.data };
+        if (this.cache.has(url)) this.cache.delete(url);
+        this.cache.set(url, clean);
+        let bytes = 0;
+        for (const v of this.cache.values()) bytes += (v.data && v.data.length) || 0;
+        while ((bytes > 16 * 1024 * 1024 || this.cache.size > 24) && this.cache.size > 1) {
+            const k = this.cache.keys().next().value;
+            bytes -= (this.cache.get(k).data || []).length || 0;
+            this.cache.delete(k);
+        }
+        return clean;
+    }
+    _cacheGet(url) {
+        const v = this.cache.get(url);
+        if (v) { this.cache.delete(url); this.cache.set(url, v); }
+        return v;
+    }
     _fail(url, why) {
         if (this.loadingUrl === url) this.loadingUrl = null;
         if (this.failed.has(url)) this.failed.delete(url);
@@ -202,11 +222,8 @@ class AlbumArtManager {
 
     _getOrMakeDemo(url) {
         if (!url.startsWith('demo:')) return null;
-        if (this.cache.has(url)) return this.cache.get(url);
-        const img = makeDemoCover(url.slice(5));
-        if (this.cache.size >= 48) this.cache.delete(this.cache.keys().next().value);
-        this.cache.set(url, img);
-        return img;
+        if (this.cache.has(url)) return this._cacheGet(url);
+        return this._cacheSet(url, makeDemoCover(url.slice(5)));
     }
 
     load(url) {
@@ -216,32 +233,32 @@ class AlbumArtManager {
             return;
         }
 
-        if (url === this.currentUrl && this.hasArt) {
+        if (url === this.currentUrl && this.shownUrl === url) {
             return;
         }
 
         this.currentUrl = url;
 
         if (url.startsWith('demo:')) {
-            this._applyImage(this._getOrMakeDemo(url));
+            this._applyImage(this._getOrMakeDemo(url), url);
             return;
         }
 
         // Check memory cache
         if (this.cache.has(url)) {
-            const cached = this.cache.get(url);
-            this._applyImage(cached);
+            this._applyImage(this._cacheGet(url), url);
             return;
         }
-
         if (this.loadingUrl === url) return;
+        if (this.loadingUrl) { this.pendingUrl = url; return; } // one main download at a time
         const retryAt = this.failed.get(url);
         if (retryAt && Date.now() < retryAt) return;
         this.loadingUrl = url;
         this._download(url, (decoded) => {
             if (this.loadingUrl === url) this.loadingUrl = null;
-            if (decoded && this.currentUrl === url) this._applyImage(decoded);
+            if (decoded && this.currentUrl === url) this._applyImage(decoded, url);
             else this._queueStep();
+            if (this.pendingUrl && this.pendingUrl !== url) { const n = this.pendingUrl; this.pendingUrl = null; this.currentUrl = null; this.load(n); } else this.pendingUrl = null;
         });
     }
 
@@ -431,8 +448,9 @@ class AlbumArtManager {
                 fail('HTTP ' + res.statusCode);
                 return;
             }
-            const chunks = [];
-            res.on('data', (c) => chunks.push(c));
+            const chunks = []; let got = 0;
+            res.on('error', (e) => fail(e.message));
+            res.on('data', (c) => { got += c.length; if (got > 3 * 1024 * 1024) { try { req.destroy(); } catch (e) {} fail('image too large'); return; } chunks.push(c); });
             // Node 8.9.4 (2019 head units) also says 'aborted' for a whole response that is still being read when
             // the server closes the connection, as it does here (no keep-alive): only a cut one fails
             res.on('aborted', () => { if (!res.complete) fail('connection closed mid-download'); });
@@ -456,12 +474,7 @@ class AlbumArtManager {
                     return;
                 }
 
-                // Keep up to 48 recent album covers in cache (full-bleed RGBA; GPU SDF rounds corners cleanly)
-                if (this.cache.size >= 48) {
-                    const oldestKey = this.cache.keys().next().value;
-                    this.cache.delete(oldestKey);
-                }
-                this.cache.set(url, decoded);
+decoded = this._cacheSet(url, decoded); // byte-capped LRU, EXIF/comments dropped
                 this.failed.delete(url);
                 done(decoded);
             });
@@ -475,7 +488,8 @@ class AlbumArtManager {
         });
     }
 
-    _applyImage(img) {
+    _applyImage(img, url) {
+        if (url) this.shownUrl = url;
         setImage(ART_IMG_ID, img.width, img.height, img.data);
         // the ground: 32 px, blurred, calmer and dark, fully opaque
         const g = desaturate(blur(shrink(img, 32, 0.36), 32, 4), 0.35);

@@ -81,6 +81,7 @@ class Uplink {
                     if (done) return;
                     done = true; clearTimeout(timer);
                     if (error || !publicIpv4(address)) return reject(fail('DNS', 'DNS 解析失败'));
+                    if (this.cache.size >= 128) this.cache.delete(this.cache.keys().next().value);
                     this.cache.set(host, { address, at: Date.now() });
                     resolve(address);
                 });
@@ -141,6 +142,9 @@ class Uplink {
                 res.on('error', e => finish(e));
             });
             if (opts.streamTo) opts.streamTo.once('error', e => { req.destroy(); finish(e); });
+            const deadline = setTimeout(() => { req.destroy(); finish(fail('TIMEOUT', '请求超时')); }, (opts.timeoutMs || 25000) * 4);
+            const clearDeadline = () => clearTimeout(deadline);
+            req.on('close', clearDeadline);
             req.setTimeout(opts.timeoutMs || 25000, () => { req.destroy(); finish(fail('TIMEOUT', '请求超时')); });
             req.on('error', e => { this.cache.delete(host); finish(e); });
             if (body) req.write(body);
