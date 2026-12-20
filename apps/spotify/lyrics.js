@@ -1,18 +1,22 @@
 'use strict';
 /*
  * Lyrics chain for the Spotify app (brandy/mods), same order as Vitrine:
- * Qishui -> QQ -> NetEase -> Kugou, all word-timed where the source has
- * word timing, Traditional folded to Simplified. Word-timed results win:
- * a line-only answer is held while later sources still get their chance.
+ * Qishui -> QQ -> NetEase -> Kugou -> Bini/Apple, all word-timed where
+ * the source has word timing, Traditional folded to Simplified.
+ * Word-timed results win: a line-only answer is held while later
+ * sources still get their chance. Bini/Apple is the last fallback
+ * (Chinese Apple lyrics are usually line-timed only).
  */
 const { UplinkHttp } = require('./uplink_http.js');
 const { QishuiLyrics } = require('./qishui_lyrics.js');
 const { QqLyrics } = require('./qq_lyrics.js');
 const { NetEaseLyrics } = require('./netease_lyrics.js');
 const { KugouLyrics } = require('./kugou_lyrics.js');
+const { BiniLyrics } = require('./bini_lyrics.js');
 const { toSimplified } = require('./simplify.js');
 
-const NAMES = { qishui: '汽水', qq: 'QQ', 'qq-lrc': 'QQ', netease: '网易云', kugou: '酷狗' };
+const NAMES = { qishui: '汽水', qq: 'QQ', 'qq-lrc': 'QQ', netease: '网易云', kugou: '酷狗',
+    'kugou-krc': '酷狗', 'kugou-lrc': '酷狗', bini: '苹果', 'bini-word': '苹果', 'bini-line': '苹果' };
 
 class LyricsChain {
     constructor(ctx) {
@@ -23,6 +27,7 @@ class LyricsChain {
             new QqLyrics(ctx.dataDir, http, this.log),
             new NetEaseLyrics(ctx.dataDir, http, this.log),
             new KugouLyrics(ctx.dataDir, http, this.log),
+            new BiniLyrics(ctx.dataDir, http, this.log),
         ];
         this.trackKey = '';
         this.lines = [];
