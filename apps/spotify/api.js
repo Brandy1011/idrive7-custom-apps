@@ -796,7 +796,7 @@ class SpotifyClient {
     }
 
     async pollPlayer() {
-        if (!this.token || this.losslessMode || this._losslessBusy) return;
+        if (!this.token) return;
         const startedAt = Date.now();
         let data;
         try {
@@ -810,6 +810,10 @@ class SpotifyClient {
         // 204 (no body) or no active device: the phone left Spotify Connect / went offline.
         // Two polls in a row, so a device switch doesn't blank the screen for a moment.
         if (!data || !data.device || data.device.is_active === false) {
+            this._remoteWasPlaying = false;
+            this._remoteSample = null;
+            // no Connect device is normal while the car player sounds: keep its state
+            if (this.losslessMode || this._losslessBusy) return;
             if (++this._noSession >= 2) this.clearPlayback('no active Spotify device');
             return;
         }
@@ -839,6 +843,31 @@ class SpotifyClient {
         }
         if (stalled && !this.stalled) this.log.info('Spotify: playback stands still on ' + data.device.name + ', shown as paused');
         this.stalled = stalled;
+        /* Mutual pause: while the car player sounds (or a lossless download is
+         * on its way), Connect state must not overwrite the screen - unless
+         * CarPlay/the phone genuinely started playing (progress advancing on
+         * two polls, after the grace for our own pause command to land).
+         * Then the car player pauses and the remote state takes over. */
+        const remotePlaying = playing && !stalled;
+        if (remotePlaying && !this._remoteWasPlaying) this._remoteStartedAt = now;
+        this._remoteWasPlaying = remotePlaying;
+        if (this.losslessMode || this._losslessBusy) {
+            const prev = this._remoteSample;
+            this._remoteSample = remotePlaying && item ? { id: item.id, pos: pos, at: now } : null;
+            const advancing = !!(prev && item && prev.id === item.id && pos > prev.pos + 400);
+            const graceOver = now - (this._losslessStartedAt || 0) > 4000;
+            if (!(remotePlaying && advancing && graceOver)) return;   // keep the car state on screen
+            if (this.losslessMode) {
+                this.log.info('Spotify: remote playback started (' + data.device.name + '), pausing the car player');
+                this.losslessMode = false;
+                this.carQuality = null;
+                this._losslessQueue = null;
+                if (this.lossless) this.lossless.pause().catch(() => {});
+                this.notify('CarPlay 播放，车机已暂停');
+            }
+            // while only downloading, _playLosslessFirst sees _remoteStartedAt and yields
+            if (this._losslessBusy && !this.losslessMode) return;
+        }
         this.isPlaying = playing && !stalled;
         this.progressMs = item && item.duration_ms ? Math.min(pos, item.duration_ms) : pos;
         this.lastTickTime = now;
@@ -1349,6 +1378,9 @@ class SpotifyClient {
             }
             this.isPlaying = true;
             this.lastTickTime = Date.now();
+            this._losslessStartedAt = Date.now();
+            this._remoteSample = null;
+            if (this.token) this._request('PUT', '/v1/me/player/pause').catch(() => {});
             return this.lossless.resume();
         }
         return this.isPlaying ? this.pause() : this.play();
@@ -1593,11 +1625,20 @@ class SpotifyClient {
         this.lastTickTime = Date.now();
         this.isPlaying = false;
         const lossy = !(this.ctx.settings && this.ctx.settings.get('lossy') === 'off');
+        const tapAt = Date.now();
         this._losslessBusy = (this._losslessBusy || 0) + 1;
         let ok;
         try { ok = await this.lossless.play(track, { lossy }); }
         finally { this._losslessBusy--; }
         if (ok === 'superseded') return; // newer tap owns playback; no Connect double-play
+        if (ok && this._remoteStartedAt && this._remoteStartedAt > tapAt) {
+            // CarPlay/the phone started while this was downloading: it wins
+            this.log.info('Spotify: remote playback started during download, car player yields');
+            if (this.lossless) this.lossless.pause().catch(() => {});
+            this._losslessQueue = null;
+            this.notify('CarPlay 播放，车机已暂停');
+            return;
+        }
         if (!ok) {
             // no FLAC and no domestic lossy (or superseded): Connect playback
             if (this._losslessQueue && this._losslessQueue.list === list &&
@@ -1607,6 +1648,8 @@ class SpotifyClient {
             return connect();
         }
         this.losslessMode = true;
+        this._losslessStartedAt = Date.now();
+        this._remoteSample = null;
         this.carQuality = ok === 'lossy' ? 'lossy' : 'flac';
         this.isPlaying = true;
         this.progressMs = 0;

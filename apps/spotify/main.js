@@ -3,9 +3,10 @@
  * Spotify - BMW iDrive 7 (MGU). All words are native RHMI text (system font):
  * home, playlists, tracks, liked, queue, connect/devices and now-playing/lyrics
  * are menu screens whose text the head unit renders itself, so no baked-glyph
- * canvas text (and no '?' for rare characters) anywhere. The only canvas is
- * the cover page: artwork, background effects, progress and icon controls,
- * with no text drawn into the image at all.
+ * canvas text (and no '?' for rare characters) anywhere. The now-playing page
+ * puts a cover banner (artwork + background effects + progress, no text in the
+ * image) above the native system-font title/lyrics, so cover and lyrics share
+ * one screen; the full-screen cover page is the same canvas without words.
  */
 const mgu = require('./kit/mgu');
 const { withAlpha } = require('./kit/canvas');
@@ -469,17 +470,12 @@ mgu.run({
                 source = spotify.lyrics.source ? spotify.lyrics.source + '歌词' : '';
             }
             setText('NP_TITLE', trk ? trk.title : '没有在播放');
-            setText('NP_ARTIST', trk ? trk.artist : '');
-            setText('NP_QUALITY', trk ? qualityText() + (trk.album ? '  ·  ' + trk.album : '') : '');
-            setText('NP_PROGRESS', trk ? fmtTime(spotify.progressMs) + ' / ' + fmtTime(trk.durationMs)
-                + '  ·  -' + fmtTime(Math.max(0, (trk.durationMs || 0) - spotify.progressMs)) : '');
-            setText('NP_DEVICE', spotify.activeDevice
-                ? (spotify.stalled ? spotify.activeDevice + ' 没响应' : (spotify.isPlaying ? '正在播放：' : '已暂停：') + spotify.activeDevice)
-                : 'Spotify Connect');
-            setText('NP_STATUS', noticeText() || gateText());
+            setText('NP_ARTIST', trk ? (trk.artist || '') + (trk.album ? '  ·  ' + trk.album : '') : '');
+            setText('NP_QUALITY', trk ? qualityText() + '  ·  ' + fmtTime(spotify.progressMs) + ' / ' + fmtTime(trk.durationMs)
+                + (spotify.activeDevice ? '  ·  ' + spotify.activeDevice : '') : '');
             setText('NP_LYRIC', lyric);
             setText('NP_NEXT', next);
-            setText('NP_SOURCE', source);
+            setText('NP_SOURCE', noticeText() || gateText() || source);
             setText('NP_PLAY', spotify.isPlaying ? '暂停' : '播放');
             setText('NP_SHUFFLE', '随机播放：' + (spotify.shuffle ? '开' : '关'));
             setText('NP_REPEAT', '循环：' + (spotify.repeat === 'track' ? '单曲' : spotify.repeat === 'context' ? '列表' : '关'));
@@ -642,6 +638,96 @@ mgu.run({
             await ui.image('COVER_GFX', cv);
         }
 
+
+        /* ---- now-playing banner: cover + background + progress, no text ----
+         * A graphic row at the top of the native now-playing menu, so the cover
+         * and the system-font lyrics are on the same screen. Touch targets do
+         * not work in a menu graphic, so no icon controls here (the native
+         * buttons below do that); up-next covers are shown for looks. */
+        const BW = 1560, BH = 260;
+        function drawBanner(cv, t) {
+            const curTrk = spotify.currentTrack, isPlaying = spotify.isPlaying;
+            const gpu = !!cv.place;
+            const selC = S.sel(t), acc = S.acc(t);
+            const bgMode = settings.get('bg') || 'fluid', bgT = Date.now() / 1000;
+            if (bgMode === 'black') {
+                cv.fillRect(0, 0, BW, BH, '#000000');
+            } else if (bgMode === 'visualizer') {
+                cv.fillRect(0, 0, BW, BH, '#05070a');
+                const bars = 72, bw = BW / bars, amp = isPlaying ? 1 : 0.05;
+                for (let i = 0; i < bars; i++) {
+                    const v = Math.abs(Math.sin(bgT * 2.1 + i * 0.55) * 0.55
+                        + Math.sin(bgT * 3.7 + i * 1.31) * 0.3 + Math.sin(bgT * 1.3 + i * 0.21) * 0.35);
+                    const bh = Math.max(4, v * BH * 0.62 * amp);
+                    cv.roundRect(i * bw + 2, BH - bh, bw - 4, bh, 3, withAlpha(acc, 0.16 + v * 0.3));
+                }
+            } else if (curTrk && artManager.hasArt) {
+                cv.clip(0, 0, BW, BH);
+                if (bgMode === 'animated') {
+                    const zoom = 1560 * (1.06 + 0.05 * Math.sin(bgT * 0.09));
+                    cv.image(ART_GROUND_ID, (BW - zoom) / 2 + 36 * Math.sin(bgT * 0.05),
+                        -560 - (zoom - 1560) / 2 + 22 * Math.cos(bgT * 0.04), zoom, zoom, 0);
+                } else if (bgMode === 'fluid') {
+                    cv.image(ART_GROUND_ID, -180 + 48 * Math.sin(bgT * 0.06),
+                        -600 + 34 * Math.cos(bgT * 0.045), 1920, 1920, 0);
+                } else {
+                    cv.image(ART_GROUND_ID, -180, -560, 1920, 1920, 0);
+                }
+                cv.noclip();
+                if (bgMode === 'fluid') {
+                    S.softEllipse(cv, BW * (0.3 + 0.14 * Math.sin(bgT * 0.13)), BH * (0.4 + 0.2 * Math.cos(bgT * 0.09)), 460, 150, acc, 0.2);
+                    S.softEllipse(cv, BW * (0.76 + 0.12 * Math.cos(bgT * 0.1)), BH * (0.6 + 0.18 * Math.sin(bgT * 0.08)), 520, 160, selC, 0.16);
+                }
+                S.shadeY(cv, 0, BH - 110, BW, 110, t.bg, 0, 0.85);
+            } else if (bgMode === 'fluid' || bgMode === 'animated') {
+                S.shadeX(cv, 0, 0, BW, BH, acc, 0.1 + 0.05 * Math.sin(bgT * 0.13), 0.02);
+                S.shadeY(cv, 0, 0, BW, BH, selC, 0.02, 0.1 + 0.05 * Math.cos(bgT * 0.09));
+            }
+            if (!curTrk) return;
+            const artSz = BH - 36, artX = 28, artY = 18, artR = 6;
+            if (gpu) S.softRect(cv, artX + 12, artY + 24, artSz - 24, artSz - 18, 30, '#000000', 0.65);
+            if (artManager.hasArt) cv.image(ART_IMG_ID, artX, artY, artSz, artSz, artR);
+            else {
+                cv.roundRect(artX, artY, artSz, artSz, artR, t.track);
+                drawMiniEqualizer(cv, artX + artSz / 2, artY + artSz / 2, isPlaying ? acc : t.dim, isPlaying, spectrumSeed);
+            }
+            cv.strokeRoundRect(artX + 0.5, artY + 0.5, artSz - 1, artSz - 1, artR, 1, withAlpha('#ffffff', 0.14));
+            // up-next covers, right side
+            const upcoming = upNext();
+            artManager.loadQueue(upcoming.slice(0, 4).map((u) => u.albumArt));
+            const q = 150, qx = BW - 28 - q - Math.round(q * 0.62) - Math.round(q * 0.36);
+            const SLOTS = [
+                [qx, 40, q],
+                [qx + Math.round(q * 0.82), 40 + Math.round(q * 0.1), Math.round(q * 0.8)],
+                [qx + Math.round(q * 1.42), 40 + Math.round(q * 0.18), Math.round(q * 0.62)],
+            ];
+            const n = Math.min(upcoming.length, 3);
+            for (let k = n - 1; k >= 0; k--) {
+                const dst = SLOTS[k], cr = Math.max(3, Math.round(dst[2] * 0.03));
+                if (artManager.hasQueueArt(k)) cv.image(ART_QUEUE_ID + k, dst[0], dst[1], dst[2], dst[2], cr);
+                else cv.roundRect(dst[0], dst[1], dst[2], dst[2], cr, withAlpha('#ffffff', 0.05 - k * 0.01));
+                if (k === 0) cv.strokeRoundRect(dst[0] + 0.5, dst[1] + 0.5, dst[2] - 1, dst[2] - 1, cr, 1, withAlpha('#ffffff', 0.14));
+            }
+            // progress under the cover-to-queue span
+            const mx = artX + artSz + 36, mw = qx - mx - 28;
+            const dur = curTrk.durationMs || 1, pFrac = Math.min(1, Math.max(0, spotify.progressMs / dur));
+            S.progress(cv, mx, BH - 42, mw, pFrac, t);
+            // play state dot by the cover
+            cv.circle(artX + artSz - 16, artY + artSz - 16, 13, 'rgba(0,0,0,0.55)');
+            if (isPlaying) drawPauseIcon(cv, artX + artSz - 16, artY + artSz - 16, 11, '#ffffff');
+            else drawPlayIcon(cv, artX + artSz - 15, artY + artSz - 16, 11, '#ffffff');
+        }
+        async function renderBanner() {
+            spotify.tick();
+            const trk = spotify.currentTrack;
+            if (trk && trk.albumArt) artManager.load(trk.albumArt);
+            else if (artManager.hasArt) artManager.load(null);
+            const t = ctx.theme();
+            const cv = ctx.canvas(BW, BH).clear(t.bg);
+            drawBanner(cv, t);
+            await ui.image('NP_ART', cv);
+        }
+
         /* ---- navigation ---- */
         const openList = (mode) => {
             listMode = mode; listOffset = 0;
@@ -717,6 +803,7 @@ mgu.run({
 
         setInterval(syncAll, 500);
         ctx.loop('COVER', 15, renderCover, { maxFps: () => (spotify.isPlaying ? 30 : 10) });
+        ctx.loop('NOWPLAYING', 6, renderBanner, { maxFps: 6 });
         if (ctx.onLayout) ctx.onLayout(() => { syncAll(); });
         syncAll();
         log.info('Spotify app ready (native system-font text)');
