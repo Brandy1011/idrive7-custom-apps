@@ -1274,6 +1274,7 @@ class SpotifyClient {
                 else this.progressMs = this.currentTrack.durationMs;    // the poll brings the next song
             }
         }
+        this._shareNowPlaying(now);
     }
 
     /* ---------- What the screen tells the driver ---------- */
@@ -1602,6 +1603,27 @@ class SpotifyClient {
 
 
     /* ---------- Lossless-first (brandy/mods) ---------- */
+
+    /* Share car-player state with cluster lyrics via /tmp (both apps can
+       read/write it; OapGenericMedia metadata is not in its signal list).
+       Written ~1/s while the car player sounds, removed otherwise. */
+    _shareNowPlaying(now) {
+        if (now - (this._sharedAt || 0) < 1000) return;
+        this._sharedAt = now;
+        const f = '/tmp/mgu-nowplaying.json';
+        try {
+            if (this.losslessMode && this.currentTrack) {
+                const t = this.currentTrack;
+                fs.writeFileSync(f + '.tmp', JSON.stringify({
+                    source: 'spotify-lossless', id: t.id || '', title: t.title || '',
+                    artist: t.artist || '', album: t.album || '',
+                    durationMs: t.durationMs || 0, progressMs: Math.round(this.progressMs || 0),
+                    playing: !!this.isPlaying, at: now,
+                }));
+                fs.renameSync(f + '.tmp', f);
+            } else if (fs.existsSync(f)) fs.unlinkSync(f);
+        } catch (_) {}
+    }
 
     losslessEnabled() {
         return !!this.lossless && this.isOnline &&
