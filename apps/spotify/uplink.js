@@ -15,6 +15,7 @@ const http = require('http');
 const https = require('https');
 const net = require('net');
 const path = require('path');
+const urlLib = require('url');
 
 const SYSTEM_LEASE = '/run/mgu-uplink/lease.json';
 const DNS_TTL_MS = 5 * 60 * 1000;
@@ -96,7 +97,7 @@ class Uplink {
         opts = opts || {};
         redirects = redirects || 0;
         let u;
-        try { u = new URL(url); } catch (_) { throw fail('BAD_URL', '地址无效'); }
+        try { u = urlLib.parse(url); if (!u.protocol || !u.hostname) throw new Error('bad'); } catch (_) { throw fail('BAD_URL', '地址无效'); }
         if (u.protocol !== 'http:' && u.protocol !== 'https:') throw fail('BAD_URL', '地址无效');
         const host = u.hostname.toLowerCase();
         const port = u.port ? Number(u.port) : (u.protocol === 'https:' ? 443 : 80);
@@ -137,7 +138,7 @@ class Uplink {
         }).catch(error => { this.lastError = String(error.code || error.message || error); throw error; });
         const loc = result.headers && result.headers.location;
         if (loc && [301, 302, 303, 307, 308].indexOf(result.status) >= 0 && redirects < 5) {
-            const next = new URL(loc, url).toString();
+            const next = urlLib.resolve(url, loc);
             const keepBody = result.status === 307 || result.status === 308;
             return this.request(next, Object.assign({}, opts,
                 keepBody ? {} : { method: 'GET', body: null }), redirects + 1);

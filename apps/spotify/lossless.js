@@ -25,7 +25,13 @@ class LosslessEngine {
         this.ctx = ctx;
         this.log = ctx.log || console;
         this.cacheDir = path.join(ctx.dataDir, 'lossless-cache');
-        try { fs.mkdirSync(this.cacheDir, { recursive: true }); } catch (_) {}
+        try { // manual mkdir -p: fs.mkdirSync recursive needs Node 10.12+, car is Node 8
+            let dir = '';
+            for (const part of this.cacheDir.split(path.sep)) {
+                dir = dir ? path.join(dir, part) : (part || path.sep);
+                if (!fs.existsSync(dir)) fs.mkdirSync(dir);
+            }
+        } catch (_) {}
         this.uplink = new Uplink(ctx.dataDir, this.log);
         this.sources = new Sources(this.uplink, ctx.dataDir, this.log);
         this.player = new Player(ctx.signals, this.log);
@@ -37,6 +43,7 @@ class LosslessEngine {
         this.busy = false;
         this._gen = 0;           // a newer tap cancels an older resolve
         this._prefetching = false;
+        this._fetching = {};   // key|kind -> Promise, prefetch/manual share one download
         this.onEnded = null;     // set by api.js: advance the queue
         this.player.onEnded = (err) => { if (this.onEnded) this.onEnded(err); };
     }
@@ -78,6 +85,14 @@ class LosslessEngine {
     /** Download (or reuse cache) and return the cache entry. Throws when not found. */
     async fetch(track, gen, lossy) {
         const kind = lossy ? 'lossy' : 'flac';
+        const flightKey = this.key(track) + '|' + kind;
+        if (this._fetching[flightKey]) return this._fetching[flightKey];
+        const run = this._fetch(track, gen, lossy, kind);
+        this._fetching[flightKey] = run;
+        try { return await run; } finally { delete this._fetching[flightKey]; }
+    }
+
+    async _fetch(track, gen, lossy, kind) {
         const hit = this.cacheFind(track, kind);
         if (hit) return hit;
         this.status = lossy ? '正在找有损…' : '正在找无损…';

@@ -20,7 +20,7 @@ const BUDGET_MS = 6000;
 const formEncoded = (v) => encodeURIComponent(String(v))
     .replace(/%20/g, '+').replace(/[!'()]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase());
 const stripped = (s) => String(s || '').replace(/\(.*\)/g, '').replace(/- .*/, '').trim();
-const matchKey = (s) => toSimplified(String(s || '')).toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, '');
+const matchKey = (s) => toSimplified(String(s || '')).toLowerCase().replace(/[\s!-/:-@\[-`{-~，。、；：？！·…—「」『』《》〈〉【】（）［］｛｝“”‘’～￥]+/g, '');
 const holds = (a, b) => !!b && a.indexOf(b) >= 0;
 
 function identity(file, digits) {

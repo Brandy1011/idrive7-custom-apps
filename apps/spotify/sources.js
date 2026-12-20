@@ -23,7 +23,7 @@ const obj = v => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
 /* ---------------- matching ---------------- */
 const VERSION_WORDS = ['live', 'remix', 'dj', 'cover', '伴奏', '现场', '翻唱', '纯音乐', 'karaoke'];
 function matchKey(s) {
-    return String(s || '').toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, '');
+    return String(s || '').toLowerCase().replace(/[\s!-/:-@\[-`{-~，。、；：？！·…—「」『』《》〈〉【】（）［］｛｝“”‘’～￥]+/g, '');
 }
 function sameArtist(a, b) {
     const ka = matchKey(a), kb = matchKey(b);
@@ -350,8 +350,9 @@ class Sources {
             catch (e) { lastError = c.source + '：' + (e.message || e); continue; }
             for (const link of links) {
                 const part = destFile + '.part';
+                let ws = null;
                 try {
-                    const ws = fs.createWriteStream(part);
+                    ws = fs.createWriteStream(part);
                     const done = new Promise((resolve, reject) => {
                         ws.on('finish', resolve); ws.on('error', reject);
                     });
@@ -369,6 +370,7 @@ class Sources {
                         kind: lossy ? 'lossy' : 'flac' };
                 } catch (e) {
                     lastError = c.source + '：' + (e.message || e);
+                    if (ws) try { ws.destroy(); } catch (_) {}
                     try { fs.unlinkSync(part); } catch (_) {}
                 }
             }
