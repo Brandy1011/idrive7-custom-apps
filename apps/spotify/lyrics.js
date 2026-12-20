@@ -1,0 +1,91 @@
+'use strict';
+/*
+ * Lyrics chain for the Spotify app (brandy/mods), same order as Vitrine:
+ * Qishui -> QQ -> NetEase -> Kugou, all word-timed where the source has
+ * word timing, Traditional folded to Simplified. Word-timed results win:
+ * a line-only answer is held while later sources still get their chance.
+ */
+const { UplinkHttp } = require('./uplink_http.js');
+const { QishuiLyrics } = require('./qishui_lyrics.js');
+const { QqLyrics } = require('./qq_lyrics.js');
+const { NetEaseLyrics } = require('./netease_lyrics.js');
+const { KugouLyrics } = require('./kugou_lyrics.js');
+const { toSimplified } = require('./simplify.js');
+
+const NAMES = { qishui: '汽水', qq: 'QQ', 'qq-lrc': 'QQ', netease: '网易云', kugou: '酷狗' };
+
+class LyricsChain {
+    constructor(ctx) {
+        this.log = ctx.log || console;
+        const http = new UplinkHttp(ctx.dataDir, this.log);
+        this.sources = [
+            new QishuiLyrics(ctx.dataDir, http, this.log),
+            new QqLyrics(ctx.dataDir, http, this.log),
+            new NetEaseLyrics(ctx.dataDir, http, this.log),
+            new KugouLyrics(ctx.dataDir, http, this.log),
+        ];
+        this.trackKey = '';
+        this.lines = [];
+        this.source = '';
+        this.state = 'idle';     // idle | loading | synced | none
+        this._gen = 0;
+    }
+
+    /** Ask for a track's lyrics (no-op when already asked). */
+    want(track) {
+        if (!track || !track.title) return;
+        const key = track.id || (track.title + '\n' + track.artist);
+        if (key === this.trackKey) return;
+        this.trackKey = key;
+        this.lines = [];
+        this.source = '';
+        this.state = 'loading';
+        const gen = ++this._gen;
+        const query = { id: track.id, title: track.title, artist: track.artist,
+            durationMs: track.durationMs };
+        (async () => {
+            let held = null;
+            for (const src of this.sources) {
+                if (gen !== this._gen) return;
+                let res = null;
+                try { res = await src.get(query); }
+                catch (e) { this.log.warn('[lyrics] ' + (e.message || e)); }
+                if (gen !== this._gen) return;
+                if (res && res.status === 'synced' && res.lines && res.lines.length) {
+                    const wordTimed = res.lines.some((l) => l.words && l.words.length);
+                    if (wordTimed) { held = res; break; }
+                    if (!held) held = res;
+                }
+            }
+            if (gen !== this._gen) return;
+            if (held) {
+                this.lines = held.lines.map((l) => ({ t: l.t, text: toSimplified(l.text),
+                    words: (l.words || []).map((w) => ({ t: w.t, d: w.d, text: toSimplified(w.text) })) }));
+                this.source = NAMES[held.source] || held.source || '';
+                this.state = 'synced';
+            } else {
+                this.state = 'none';
+            }
+        })().catch(() => { if (gen === this._gen) this.state = 'none'; });
+    }
+
+    /** Current and next line at positionMs, with word progress. */
+    at(positionMs) {
+        if (!this.lines.length) return null;
+        let idx = -1;
+        for (let i = 0; i < this.lines.length; i++) {
+            if (this.lines[i].t <= positionMs) idx = i; else break;
+        }
+        if (idx < 0) return { index: -1, current: null, next: this.lines[0], wordIndex: -1 };
+        const current = this.lines[idx];
+        let wordIndex = -1;
+        if (current.words) {
+            for (let i = 0; i < current.words.length; i++) {
+                if (current.words[i].t <= positionMs) wordIndex = i; else break;
+            }
+        }
+        return { index: idx, current, next: this.lines[idx + 1] || null, wordIndex };
+    }
+}
+
+module.exports = { LyricsChain };

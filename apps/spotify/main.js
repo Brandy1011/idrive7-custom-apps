@@ -19,9 +19,10 @@ const { CloudPairManager } = require('./cloud_pair');
 const { AlbumArtManager, ART_IMG_ID, ART_GROUND_ID, ART_QUEUE_ID } = require('./art');
 const S = require('./kit/scene');
 const qrcodegen = require('./kit/qrcodegen');
+const lyricFont = require('./lyric_font');
 
 const W = 1600, H = 520;
-const PAGES = ['Playlists', 'Liked Songs', 'Now Playing', 'Connect'];
+const PAGES = ['歌单', '喜欢的歌曲', '正在播放', '连接'];
 
 /*
  * Sizes on this display (kit/runtime/panel.js): k = 1.2 on a 12.3" display, 1.44 on a 10.25" one, so rows,
@@ -417,23 +418,23 @@ mgu.run({
         /* ---------- Offline: no internet ---------- */
         function drawNoInternet(cv, t) {
             const y = S.state(cv, t, 64, 110, 1000, {
-                tone: 'error', glow: !!cv.place, title: 'No internet connection', size: sz(cv, 26),
-                lines: ['Spotify needs the car to be online.', 'Check the phone hotspot, the USB-tethered phone or the LTE stick.'],
+                tone: 'error', glow: !!cv.place, title: '没有网络连接', size: sz(cv, 26),
+                lines: ['Spotify 需要车机联网。', 'Check the phone hotspot, the USB-tethered phone or the LTE stick.'],
             });
             const bh = sz(cv, 32), netBusy = isBusy('net');
             let bx = 64;
-            bx += S.button(cv, t, bx, y + 20, netBusy ? 'Checking...' : 'Try again', () => runBusy('net', () => spotify.checkInternetConnection()),
+            bx += S.button(cv, t, bx, y + 20, netBusy ? '检查中…' : '重试', () => runBusy('net', () => spotify.checkInternetConnection()),
                 { h: bh, primary: true, busy: netBusy, key: 'btn_retry_net', size: sz(cv, 13) }) + 16;
-            S.button(cv, t, bx, y + 20, 'Use demo mode', () => settings.set('demo', 'on'), { h: bh, key: 'btn_switch_demo', size: sz(cv, 13) });
+            S.button(cv, t, bx, y + 20, '用演示模式', () => settings.set('demo', 'on'), { h: bh, key: 'btn_switch_demo', size: sz(cv, 13) });
         }
 
         /* ---------- Not paired: connect the account first ---------- */
         function drawRequireConnect(cv, t) {
             const y = S.state(cv, t, 64, 110, 1000, {
-                tone: 'info', glow: !!cv.place, title: 'Connect your Spotify account', size: sz(cv, 26),
-                lines: ['Scan the code on the Connect tab with your phone and sign in to Spotify there.', 'Your playlists, liked songs and devices then show here.'],
+                tone: 'info', glow: !!cv.place, title: '连接你的 Spotify 账号', size: sz(cv, 26),
+                lines: ['手机扫连接页的码，登录 Spotify。', '歌单、喜欢的歌曲和设备会显示在这里。'],
             });
-            S.button(cv, t, 64, y + 20, 'Pair your phone', () => { page = 3; }, { h: sz(cv, 32), primary: true, key: 'btn_goto_connect', size: sz(cv, 13) });
+            S.button(cv, t, 64, y + 20, '配对手机', () => { page = 3; }, { h: sz(cv, 32), primary: true, key: 'btn_goto_connect', size: sz(cv, 13) });
         }
 
         /* ---------- The mini player along the bottom (Playlists, Liked Songs, Connect) ---------- */
@@ -475,10 +476,10 @@ mgu.run({
             const hit = Math.min(sz(cv, 38), dockH - 12), cy = dockY + dockH / 2 + 3, iconSz = Math.min(sz(cv, 15), 22);
             const playR = Math.min(sz(cv, 19), Math.floor(dockH * 0.34)), gap = Math.min(sz(cv, 10), 14);
             const npSize = Math.min(sz(cv, 12.5), 19), npH = Math.min(sz(cv, 30), dockH - 16);
-            const npW = Math.round(cv.textWidth('Now playing', npSize) + sz(cv, 32)), npX = dockX + dockW - 12 - npW;
+            const npW = Math.round(cv.textWidth('正在播放', npSize) + sz(cv, 32)), npX = dockX + dockW - 12 - npW;
             const nextX = npX - sz(cv, 22) - hit, playX = nextX - gap - playR * 2, prevX = playX - gap - hit;
             const heartX = prevX - gap - hit;
-            S.button(cv, t, npX, cy - Math.round(npH / 2), 'Now playing', () => { page = 2; render(); }, { h: npH, size: npSize, key: 'dock_btn_np', w: npW });
+            S.button(cv, t, npX, cy - Math.round(npH / 2), '正在播放', () => { page = 2; render(); }, { h: npH, size: npSize, key: 'dock_btn_np', w: npW });
             const tb = isBusy('transport');
             if (curTrk) {
                 const liked = !!spotify.isCurrentLiked;
@@ -505,11 +506,11 @@ mgu.run({
             const tSize = Math.min(sz(cv, 15), 22), mSize = Math.min(sz(cv, 12), 18);
             if (curTrk) {
                 cv.text(fitText(cv, curTrk.title, textW, tSize, { font: 'bold' }), textX, cy - 4, tSize, t.text, { font: 'bold' });
-                cv.text(fitText(cv, curTrk.artist + (curTrk.album ? '  ·  ' + curTrk.album : ''), textW, mSize), textX, cy + mSize + 4, mSize, t.dim);
+                cv.text(fitText(cv, curTrk.artist + (spotify.losslessMode ? '  ·  FLAC 无损' : (spotify.lossless && spotify.lossless.status ? '  ·  ' + spotify.lossless.status : (curTrk.album ? '  ·  ' + curTrk.album : ''))), textW, mSize), textX, cy + mSize + 4, mSize, spotify.losslessMode ? '#1db954' : t.dim);
                 cv.text(timeText, timeR, cy + timeSize * 0.36, timeSize, t.dim, { align: 'right', font: 'num' });
             } else {
-                cv.text('Nothing playing', textX, cy - 4, tSize, t.dim, { font: 'bold' });
-                cv.text(fitText(cv, 'Start a song from Playlists or Liked Songs', textW, mSize), textX, cy + mSize + 4, mSize, t.dim);
+                cv.text('没有在播放', textX, cy - 4, tSize, t.dim, { font: 'bold' });
+                cv.text(fitText(cv, '从歌单或喜欢的歌曲点一首', textW, mSize), textX, cy + mSize + 4, mSize, t.dim);
             }
             cv.target(dockX, dockY, (curTrk ? heartX : prevX) - 12 - dockX, dockH, () => { page = 2; render(); }, 'dock_open_np', 3);
         }
@@ -654,13 +655,13 @@ mgu.run({
                     drawRequireConnect(cv, t);
                     return;
                 }
-                G.panelExact(cv, t, 24, 44, 1552, m.panelH, 'Your playlists');
+                G.panelExact(cv, t, 24, 44, 1552, m.panelH, '你的歌单');
                 const loading = spotify.isLoadingPlaylists || spotify.syncing;
                 const plBusy = isBusy('playlists') || spotify.isLoadingPlaylists;
                 drawEmptyList(cv, t, 48, 120, 1000, {
-                    loading, title: loading ? 'Loading your playlists' : 'No playlists yet',
-                    line: loading ? 'Fetching them from Spotify.' : 'Create or follow playlists in Spotify, or open Liked Songs.',
-                    button: loading ? null : { label: 'Refresh', key: 'btn_refresh_pls', busy: plBusy, run: () => { if (!spotify.isLoadingPlaylists) runBusy('playlists', () => spotify.fetchPlaylists()); } },
+                    loading, title: loading ? '正在加载歌单' : '还没有歌单',
+                    line: loading ? '正在从 Spotify 获取。' : '在 Spotify 创建或收藏歌单，或打开喜欢的歌曲。',
+                    button: loading ? null : { label: '刷新', key: 'btn_refresh_pls', busy: plBusy, run: () => { if (!spotify.isLoadingPlaylists) runBusy('playlists', () => spotify.fetchPlaylists()); } },
                 });
                 drawBottomPlayerDock(cv, t);
                 return;
@@ -707,7 +708,7 @@ mgu.run({
             artManager.loadThumbs(thumbUrls);
 
             // ----- Left Sidebar: Your playlists -----
-            G.panelExact(cv, t, leftX, 44, leftW + 8, m.panelH, 'Your playlists');
+            G.panelExact(cv, t, leftX, 44, leftW + 8, m.panelH, '你的歌单');
             cv.text((selectedPlaylistIdx + 1) + ' of ' + playlists.length, leftX + leftW, 44 + 32, Math.min(sz(cv, 11.5), 16), t.dim, { align: 'right' });
             drawScrollbar(cv, t, leftX + leftW + 10, m.listTop, listH, playlists.length, VISIBLE_PL, playlistScroll, () => {
                 playlistScroll = Math.max(0, playlistScroll - 1);
@@ -778,10 +779,10 @@ mgu.run({
             const actH = Math.min(40, Math.max(34, Math.round(heroH * 0.44)));
             const actSz = Math.min(sz(cv, 11.5), 16);
             const actY = heroY + Math.round((heroH - actH) / 2);
-            const shufW = Math.round(cv.textWidth('Shuffle', actSz) + 48);
+            const shufW = Math.round(cv.textWidth('随机播放', actSz) + 48);
             const playPlayingHere = playingFrom(curPl) && spotify.isPlaying;
-            const playLabel = playPlayingHere ? 'Pause' : 'Play';
-            const playW = Math.round(cv.textWidth('Pause', actSz, { font: 'bold' }) + 50);
+            const playLabel = playPlayingHere ? '暂停' : '播放';
+            const playW = Math.round(cv.textWidth('暂停', actSz, { font: 'bold' }) + 50);
             const shufX = rx + rw - 14 - shufW;
             const playX = shufX - 10 - playW;
             const canPlayPl = curTracks.length > 0;
@@ -794,7 +795,7 @@ mgu.run({
                 } : null,
                 { primary: true, size: actSz, key: 'pl_hero_play', busy: busyOn('start', 'pl_play:' + curPl.id) || busyOn('transport', 'play') });
 
-            drawHeroAction(cv, t, shufX, actY, shufW, actH, 'Shuffle',
+            drawHeroAction(cv, t, shufX, actY, shufW, actH, '随机播放',
                 (ix, iy, c) => drawShuffleIcon(cv, ix, iy, 13, c),
                 canPlayPl ? () => runBusy('start', () => spotify.playPlaylist(curPl, true), 'pl_shuf:' + curPl.id) : null,
                 { active: !!spotify.shuffle && playingFrom(curPl), size: actSz, key: 'pl_hero_shuffle', busy: busyOn('start', 'pl_shuf:' + curPl.id) });
@@ -811,7 +812,7 @@ mgu.run({
             // ----- Right Pane: Modern 2-Line Track List -----
             if (!curTracks.length) {
                 const none = !!curPl.tracksLoaded;
-                drawEmptyList(cv, t, rx + 16, trkTop + 20, 880, { loading: !none, title: none ? 'No songs' : 'Loading songs', line: none ? 'This playlist has no songs that can be played here.' : 'Fetching them from Spotify.' });
+                drawEmptyList(cv, t, rx + 16, trkTop + 20, 880, { loading: !none, title: none ? '没有歌曲' : '正在加载歌曲', line: none ? '这个歌单没有能在这里播的歌。' : '正在从 Spotify 获取。' });
             } else {
                 listGeo.trk = { x0: rx - 10, x1: 1576, rowH: songStep, count: trkRows, visible: VISIBLE_TRK };
                 if (moreTrk && trackScroll + VISIBLE_TRK >= curTracks.length - 5) spotify.loadMoreTracks(curPl);
@@ -823,7 +824,7 @@ mgu.run({
                 const rowW = trkRows > VISIBLE_TRK ? rw - 16 : rw;
                 if (moreTrk && trackScroll + VISIBLE_TRK > curTracks.length) {
                     drawLoadingRow(cv, t, rx, trkTop + (curTracks.length - trackScroll) * songStep, rowW,
-                        'Loading more songs (' + curTracks.length + ' of ' + (curPl._total || trackTotal) + ')...', songH);
+                        '加载更多歌曲（' + curTracks.length + ' of ' + (curPl._total || trackTotal) + ')...', songH);
                 }
                 curTracks.slice(trackScroll, trackScroll + VISIBLE_TRK).forEach((trk, vIdx) => {
                     const realIdx = trackScroll + vIdx;
@@ -872,14 +873,14 @@ mgu.run({
             const actH = Math.min(40, Math.max(34, Math.round(heroH * 0.46)));
             const actSz = Math.min(sz(cv, 11.5), 16);
             const actY = heroY + Math.round((heroH - actH) / 2);
-            const shufW = Math.round(cv.textWidth('Shuffle', actSz) + 48);
-            const playW = Math.round(cv.textWidth('Pause', actSz, { font: 'bold' }) + 50);
+            const shufW = Math.round(cv.textWidth('随机播放', actSz) + 48);
+            const playW = Math.round(cv.textWidth('暂停', actSz, { font: 'bold' }) + 50);
             const shufX = gx + gw - 14 - shufW;
             const playX = shufX - 10 - playW;
             const playingLikedCtx = !!(/:collection$/.test(spotify.contextUri || '') || (!spotify.isOnline && spotify.currentPlaylist && spotify.currentPlaylist.id === 'pl_liked'));
             const likedPlayingNow = playingLikedCtx && spotify.isPlaying;
 
-            drawHeroAction(cv, t, playX, actY, playW, actH, likedPlayingNow ? 'Pause' : 'Play',
+            drawHeroAction(cv, t, playX, actY, playW, actH, likedPlayingNow ? '暂停' : '播放',
                 (ix, iy, c) => (likedPlayingNow ? drawPauseIcon(cv, ix, iy, 12, c) : drawPlayIcon(cv, ix + 1, iy, 12, c)),
                 liked.length ? () => {
                     if (playingLikedCtx) runBusy('transport', () => spotify.togglePlay(), 'play');
@@ -887,7 +888,7 @@ mgu.run({
                 } : null,
                 { primary: true, size: actSz, key: 'liked_hero_play', busy: busyOn('start', 'liked_play') || busyOn('transport', 'play') });
 
-            drawHeroAction(cv, t, shufX, actY, shufW, actH, 'Shuffle',
+            drawHeroAction(cv, t, shufX, actY, shufW, actH, '随机播放',
                 (ix, iy, c) => drawShuffleIcon(cv, ix, iy, 13, c),
                 liked.length ? () => runBusy('start', () => spotify.playLiked(true), 'liked_shuf') : null,
                 { active: !!spotify.shuffle && playingLikedCtx, size: actSz, key: 'liked_hero_shuffle', busy: busyOn('start', 'liked_shuf') });
@@ -913,13 +914,13 @@ mgu.run({
             const runtime = fmtTotalRuntime(liked);
             const subLine = total > 0
                 ? total + ' saved songs' + (endIdx < total ? '  ·  showing ' + startIdx + '–' + endIdx : '') + (runtime && liked.length === total ? '  ·  ' + runtime : '')
-                : 'Your saved tracks from Spotify';
-            cv.text('Liked Songs', hTx, heroY + Math.round(heroH * 0.45), hTitleSz, t.text, { font: 'bold' });
+                : '你在 Spotify 收藏的歌曲';
+            cv.text('喜欢的歌曲', hTx, heroY + Math.round(heroH * 0.45), hTitleSz, t.text, { font: 'bold' });
             cv.text(fitText(cv, subLine, hTw, hSubSz), hTx, heroY + Math.round(heroH * 0.75), hSubSz, t.dim);
 
             if (!liked || liked.length === 0) {
                 const loading = spotify.isLoadingLiked || spotify.syncing;
-                drawEmptyList(cv, t, gx + 16, gridTop + 20, 1000, { loading, title: loading ? 'Loading your liked songs' : 'No liked songs yet', line: loading ? 'Fetching them from Spotify.' : 'Like songs in Spotify and they show here.' });
+                drawEmptyList(cv, t, gx + 16, gridTop + 20, 1000, { loading, title: loading ? '正在加载喜欢的歌曲' : '还没有喜欢的歌曲', line: loading ? '正在从 Spotify 获取。' : '在 Spotify 点喜欢的歌会显示在这里。' });
                 drawBottomPlayerDock(cv, t);
                 return;
             }
@@ -958,7 +959,7 @@ mgu.run({
                 if (k >= 0 && k < VISIBLE_ROWS * 2) {
                     const col = k % 2, row = Math.floor(k / 2);
                     drawLoadingRow(cv, t, gx + col * (colW + colGap), gridTop + row * rowStep, colW,
-                        'Loading more (' + liked.length + ' of ' + total + ')...', cardH);
+                        '加载更多（' + liked.length + ' of ' + total + ')...', cardH);
                 }
             }
 
@@ -1021,8 +1022,8 @@ mgu.run({
             }
 
             if (!curTrk) {
-                cv.text('Nothing playing', 56, 160, sz(cv, 30), t.text, { font: 'bold' });
-                cv.text('Start a song from Playlists or Liked Songs.', 56, 160 + sz(cv, 24), sz(cv, 14), t.dim);
+                cv.text('没有在播放', 56, 160, sz(cv, 30), t.text, { font: 'bold' });
+                cv.text('从歌单或喜欢的歌曲点一首。', 56, 160 + sz(cv, 24), sz(cv, 14), t.dim);
                 return;
             }
 
@@ -1048,7 +1049,7 @@ mgu.run({
             const lab = Math.min(sz(cv, 12), 18), tSize = Math.min(sz(cv, 38), 54), aSize = Math.min(sz(cv, 18), 26), alSize = Math.min(sz(cv, 13), 19);
             const devName = spotify.activeDevice || '';
             const devLabel = !devName ? 'Spotify Connect' : spotify.stalled ? devName + ' is not responding'
-                : (isPlaying ? 'Playing on ' : 'Paused on ') + devName;
+                : (isPlaying ? '正在播放：' : '已暂停：') + devName;
             const ledC = spotify.stalled ? warn : isPlaying ? acc : t.dim;
             if (isPlaying && !spotify.stalled) {
                 drawMiniEqualizer(cv, mx + 10, 90 - lab * 0.36, acc, true, spectrumSeed);
@@ -1063,11 +1064,33 @@ mgu.run({
             cv.text(fitText(cv, curTrk.artist, mw, aSize), mx, artistY, aSize, t.text);
             const ctxUri = spotify.contextUri || '';
             let from = '';
-            if (/:collection$/.test(ctxUri)) from = 'Liked Songs';
+            if (/:collection$/.test(ctxUri)) from = '喜欢的歌曲';
             else if (/:playlist:/.test(ctxUri)) { const pl = (spotify.playlists || []).find((p) => p.uri === ctxUri); from = pl ? pl.name : 'a playlist'; }
             else if (/:artist:/.test(ctxUri)) from = curTrk.artist;
             const albumLine = [curTrk.album, from && from !== curTrk.album ? 'from ' + from : ''].filter(Boolean).join('  ·  ');
             if (albumLine) cv.text(fitText(cv, albumLine, mw, alSize), mx, albumY, alSize, t.dim);
+            // lyrics (Qishui/QQ/NetEase/Kugou word-timed chain), current line
+            // word-highlighted, next line dim; drawn with the bundled GB2312
+            // atlas so lyric characters are not missing glyphs
+            if (spotify.lyrics) {
+                const at = spotify.lyrics.at(spotify.progressMs);
+                const lyY = albumY + sz(cv, 34);
+                if (at && at.current && cv.d) {
+                    const words = at.current.words && at.current.words.length
+                        ? at.current.words : [{ t: at.current.t, text: at.current.text }];
+                    let pen = mx;
+                    words.forEach((w, wi) => {
+                        const col = wi <= at.wordIndex ? '#1db954' : t.text;
+                        pen += lyricFont.draw(cv, 'regular', w.text, pen, lyY, sz(cv, 20), col) ;
+                    });
+                    if (at.next) lyricFont.draw(cv, 'regular', at.next.text, mx, lyY + sz(cv, 26), sz(cv, 15), t.dim);
+                    if (spotify.lyrics.source)
+                        cv.text(spotify.lyrics.source + '歌词', mx + mw, lyY, lab, t.dim, { align: 'right' });
+                } else if (spotify.lyrics.state === 'loading') {
+                    cv.text('歌词加载中…', mx, lyY, lab, t.dim);
+                }
+            }
+
 
             // controls sizing first (adaptive to mw so Repeat and Heart never overlap even on 8.8" panels)
             const playR = Math.min(sz(cv, 26), Math.floor(mw * 0.082));
@@ -1129,7 +1152,7 @@ mgu.run({
             const qx = 1036;
             const qMax = Math.floor((1564 - qx) / 2.26);      // guarantees slot 3 ends <= 1564 on every screen
             const q = Math.min(qMax, Math.round(artSz * 0.64));
-            cv.text(upcoming.length ? 'Up next' : 'Nothing queued', qx, 90, lab, t.dim);
+            cv.text(upcoming.length ? '接下来' : '队列是空的', qx, 90, lab, t.dim);
             const SLOTS = [
                 [qx, 112, q],
                 [qx + Math.round(q * 0.87), 112 + Math.round(q * 0.055), Math.round(q * 0.71)],
@@ -1185,19 +1208,19 @@ mgu.run({
             if (!authed) showPhoneQr = false;
 
             // left: the account, or the code to pair with
-            G.panelExact(cv, t, 24, 44, 560, m.panelH, authed && !showPhoneQr ? 'Your account' : authed ? 'Phone page' : 'Connect your phone');
+            G.panelExact(cv, t, 24, 44, 560, m.panelH, authed && !showPhoneQr ? '你的账号' : authed ? '手机页' : '连接手机');
             const lx = 24, lw = 540, panelBottom = m.listBottom;
             if (authed && !showPhoneQr) {
                 const headSize = Math.min(sz(cv, 19), 28);
-                const y = S.state(cv, t, lx, 104, lw, { tone: 'info', glow: !!cv.place, title: 'Connected to Spotify', size: headSize, lines: [] });
+                const y = S.state(cv, t, lx, 104, lw, { tone: 'info', glow: !!cv.place, title: '已连接 Spotify', size: headSize, lines: [] });
                 const prof = spotify.profile;
                 const plan = prof && prof.product ? prof.product.charAt(0).toUpperCase() + prof.product.slice(1) : '';
                 const nPl = (spotify.playlists || []).length, nLiked = spotify.likedTotal || (spotify.likedSongs || []).length;
                 const rows = [
-                    ['Account', prof ? prof.name : 'Signed in'],
-                    ['Plan', plan || '--'],
-                    ['Playing on', spotify.activeDevice || 'No device: open Spotify on your phone'],
-                    ['Library', nPl + ' playlist' + (nPl === 1 ? '' : 's') + ' · ' + nLiked + ' liked song' + (nLiked === 1 ? '' : 's')],
+                    ['账号', prof ? prof.name : '已登录'],
+                    ['方案', plan || '--'],
+                    ['正在播放', spotify.activeDevice || '没设备：在手机打开 Spotify'],
+                    ['音乐库', nPl + ' playlist' + (nPl === 1 ? '' : 's') + ' · ' + nLiked + ' liked song' + (nLiked === 1 ? '' : 's')],
                 ];
                 // size rows + button to stay strictly above the bottom dock even on 8.8" standard layout
                 const bh = Math.min(sz(cv, 28), 42), hintSz = Math.min(sz(cv, 11), 16);
@@ -1206,8 +1229,8 @@ mgu.run({
                 const rs = Math.min(sz(cv, 12.5), Math.round(rh * 0.48));
                 rows.forEach((r, i) => S.pair(cv, t, lx, y + 4 + i * rh, lw, rh, r[0], fitText(cv, r[1], lw - 160, rs), { size: rs, dot: i === 2 && spotify.activeDevice ? (spotify.isPlaying ? acc : t.dim) : null }));
                 const by = Math.min(panelBottom - bh - hintSz - 16, y + 4 + rows.length * rh + 16);
-                S.button(cv, t, lx, by, 'Show phone QR', () => { showPhoneQr = true; render().catch(() => {}); }, { h: bh, size: Math.min(sz(cv, 12), 18), key: 'btn_phone_qr' });
-                cv.text(fitText(cv, 'Disconnect or switch account on your phone.', lw, hintSz), lx, by + bh + hintSz + 10, hintSz, t.dim);
+                S.button(cv, t, lx, by, '显示手机二维码', () => { showPhoneQr = true; render().catch(() => {}); }, { h: bh, size: Math.min(sz(cv, 12), 18), key: 'btn_phone_qr' });
+                cv.text(fitText(cv, '在手机上断开或切换账号。', lw, hintSz), lx, by + bh + hintSz + 10, hintSz, t.dim);
             } else {
                 // Clean elevated dark QR card (generous centered QR, crisp pairing code, zero wall of tiny text)
                 const cardY = 104, cardH = Math.max(200, panelBottom - cardY);
@@ -1219,30 +1242,30 @@ mgu.run({
                 if (qr) drawQrBlock(cv, qr, cachedQrUrl, qx, qy, qrsz);
                 const tx = qx + qrsz + 34, tw = lx + lw - tx - 20;
                 const ts = Math.min(sz(cv, 15.5), 22), ds = Math.min(sz(cv, 11.5), 16), codeSz = Math.min(sz(cv, 21), 28);
-                const title = authed ? 'Phone page' : 'Scan with your phone';
+                const title = authed ? '手机页' : '手机扫码';
                 cv.text(fitText(cv, title, tw, ts, { font: 'bold' }), tx, qy + ts, ts, t.text, { font: 'bold' });
-                const sub = authed ? 'Manage account & car settings.' : 'Sign in to Spotify on your phone.';
+                const sub = authed ? '管理账号和车机设置。' : '在手机登录 Spotify。';
                 cv.text(fitText(cv, sub, tw, ds), tx, qy + ts + ds + 10, ds, t.dim);
                 const codeY = qy + ts + ds + 44;
-                cv.text('Pairing code', tx, codeY, ds, t.dim);
+                cv.text('配对码', tx, codeY, ds, t.dim);
                 cv.text(cloudPair.getShortCode(), tx, codeY + codeSz + 4, codeSz, acc, { font: 'bold', literal: true });
                 cv.text(fitText(cv, 'hexlay.github.io/.../pair.html', tw, Math.max(13, ds - 1), { literal: true }), tx, codeY + codeSz + 26, Math.max(13, ds - 1), t.dim, { literal: true });
                 if (authed) {
                     const bbh = Math.min(sz(cv, 28), 38);
-                    S.button(cv, t, tx, qy + qrsz - bbh + 6, 'Back to account', () => { showPhoneQr = false; render().catch(() => {}); },
+                    S.button(cv, t, tx, qy + qrsz - bbh + 6, '返回账号', () => { showPhoneQr = false; render().catch(() => {}); },
                         { h: bbh, size: Math.min(sz(cv, 11.5), 16), key: 'btn_phone_qr_back', w: Math.min(tw, 190) });
                 }
             }
 
             // right: the Spotify Connect devices
-            G.panelExact(cv, t, 620, 44, 956, m.panelH, 'Spotify Connect devices');
+            G.panelExact(cv, t, 620, 44, 956, m.panelH, 'Spotify Connect 设备');
             const devices = spotify.getDevices();
             const devBusy = isBusy('devices');
             if (!devices || devices.length === 0) {
                 drawEmptyList(cv, t, 644, 120, 880, {
-                    loading: devBusy, title: devBusy ? 'Looking for devices' : 'No Spotify devices found',
+                    loading: devBusy, title: devBusy ? '正在找设备' : '没找到 Spotify 设备',
                     line: 'Open Spotify on your phone, computer or speaker and it shows here.',
-                    button: devBusy ? null : { label: 'Refresh', key: 'btn_refresh_devs', run: () => runBusy('devices', () => spotify.fetchDevices()) },
+                    button: devBusy ? null : { label: '刷新', key: 'btn_refresh_devs', run: () => runBusy('devices', () => spotify.fetchDevices()) },
                 });
             } else {
                 // as many as the panel holds; the one that plays first
@@ -1260,12 +1283,12 @@ mgu.run({
                     const textX = rx + 82, bw = sz(cv, 104), bx = rx + rw - 12 - bw;
                     const vol = typeof dev.volume === 'number' ? '  ·  volume ' + dev.volume + ' %' : '';
                     cv.text(fitText(cv, dev.name, bx - 20 - textX, nSize, { font: 'bold' }), textX, mid - 3, nSize, t.text, { font: 'bold' });
-                    cv.text(fitText(cv, (isCur ? (spotify.isPlaying ? 'Playing here' : 'Paused here') : dev.type) + vol, bx - 20 - textX, sSize), textX, mid + sSize + 5, sSize, isCur ? acc : t.dim);
+                    cv.text(fitText(cv, (isCur ? (spotify.isPlaying ? '车机播放' : '车机已暂停') : dev.type) + vol, bx - 20 - textX, sSize), textX, mid + sSize + 5, sSize, isCur ? acc : t.dim);
                     if (isCur) {
-                        S.led(cv, bx + bw - cv.textWidth('Active', sSize) - 16, mid, acc, !!cv.place);
-                        cv.text('Active', bx + bw, mid + sSize * 0.36, sSize, t.text, { align: 'right' });
+                        S.led(cv, bx + bw - cv.textWidth('使用中', sSize) - 16, mid, acc, !!cv.place);
+                        cv.text('使用中', bx + bw, mid + sSize * 0.36, sSize, t.text, { align: 'right' });
                     } else if (moving) drawSpinner(cv, bx + bw / 2, mid, sz(cv, 8), acc);
-                    else S.button(cv, t, bx, mid - sz(cv, 15), 'Play here', null, { h: sz(cv, 30), size: sz(cv, 12), w: bw, busy: isBusy('transfer') });
+                    else S.button(cv, t, bx, mid - sz(cv, 15), '在这里播', null, { h: sz(cv, 30), size: sz(cv, 12), w: bw, busy: isBusy('transfer') });
                     cv.target(rx, dy, rw, rowH, () => {
                         if (!isCur) runBusy('transfer', () => spotify.transferToDevice(dev.id), dev.id);
                     }, 'dev_' + idx, 3);

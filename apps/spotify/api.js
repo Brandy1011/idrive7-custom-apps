@@ -13,6 +13,10 @@ const fs = require('fs');
 const path = require('path');
 const querystring = require('querystring');
 const tlsDates = require('./kit/tls_dates');
+let LosslessEngine = null, LyricsChain = null, eqPreset = null;
+try { LosslessEngine = require('./lossless').LosslessEngine; } catch (_) {}
+try { LyricsChain = require('./lyrics').LyricsChain; } catch (_) {}
+try { eqPreset = require('./eq'); } catch (_) {}
 
 // how long a failed token refresh (network, 5xx, a non-definitive 4xx) waits before the next try
 const REFRESH_RETRY_MS = 30000;
@@ -206,6 +210,15 @@ class SpotifyClient {
         this.currentTrack = this.isDemoMode && this.currentPlaylist && this.currentPlaylist.tracks ? this.currentPlaylist.tracks[0] : null;
         if (this.isDemoMode) this.activeDevice = DEMO_DEVICE_NAME;
         this.trackIndex = 0;
+        // Lossless-first (brandy/mods): true FLAC in the car, Connect fallback.
+        this.lossless = (LosslessEngine && ctx.dataDir && ctx.signals) ? new LosslessEngine(ctx) : null;
+        this.losslessMode = false;      // the car player, not Connect, is sounding
+        this._losslessQueue = null;     // { list, index, playlist } for auto-advance
+        if (this.lossless) this.lossless.onEnded = () => this._losslessAdvance();
+        this.lyrics = (LyricsChain && ctx.dataDir) ? new LyricsChain(ctx) : null;
+        this.eqStatus = '';
+        if (eqPreset && !(ctx.settings && ctx.settings.get('eq') === 'off'))
+            eqPreset.applyPreset(this.log).then((t) => { this.eqStatus = t; }).catch(() => {});
         this.progressMs = 0;
         this.lastTickTime = Date.now();
         this.shuffle = false;
@@ -759,7 +772,7 @@ class SpotifyClient {
     }
 
     async pollPlayer() {
-        if (!this.token) return;
+        if (!this.token || this.losslessMode) return;
         const startedAt = Date.now();
         let data;
         try {
@@ -1074,9 +1087,9 @@ class SpotifyClient {
         }
     }
 
-    playLikedSong(index) {
+    _connectPlayLikedSong(index) {
         if (!this.isOnline && (!this.likedSongs || !this.likedSongs.length)) {
-            return this.playTrack(DEMO_PLAYLISTS[3], index);
+            return this._connectPlayTrack(DEMO_PLAYLISTS[3], index);
         }
         if (!this.likedSongs || !this.likedSongs[index]) return;
         const trk = this.likedSongs[index];
@@ -1148,6 +1161,7 @@ class SpotifyClient {
     }
 
     tick() {
+        if (this.lyrics && this.currentTrack) this.lyrics.want(this.currentTrack);
         const now = Date.now();
         const dt = now - this.lastTickTime;
         this.lastTickTime = now;
@@ -1192,8 +1206,12 @@ class SpotifyClient {
             this.fetchLikedSongs().catch(() => {});
         }
 
+        if (this.losslessMode && this.lossless) {
+            this.progressMs = this.lossless.positionMs();
+            this.isPlaying = this.lossless.playing;
+        }
         // Local progress interpolation between poll ticks
-        if (this.isPlaying && this.currentTrack) {
+        else if (this.isPlaying && this.currentTrack) {
             this.progressMs += dt;
             if (this.progressMs >= this.currentTrack.durationMs) {
                 if (!this.isOnline) this.nextTrack();
@@ -1297,10 +1315,28 @@ class SpotifyClient {
     /* The commands below return a promise that settles when Spotify has answered (never rejects):
      * the screen shows the button busy until then. */
     togglePlay() {
+        if (this.losslessMode && this.lossless) {
+            if (this.lossless.playing) {
+                this.isPlaying = false;
+                return this.lossless.pause();
+            }
+            this.isPlaying = true;
+            this.lastTickTime = Date.now();
+            return this.lossless.resume();
+        }
         return this.isPlaying ? this.pause() : this.play();
     }
 
     nextTrack() {
+        if (this.losslessMode && this._losslessQueue) {
+            const q = this._losslessQueue;
+            if (q.index + 1 < q.list.length) {
+                if (q.playlist) return this.playTrack(q.playlist, q.index + 1);
+                return this._playLosslessFirst(q.list, q.index + 1, null,
+                    () => this._connectPlayQueued(q.list[q.index + 1]));
+            }
+            return this._stopLossless().then(() => { this.isPlaying = false; });
+        }
         if (this.isOnline) {
             this._cmd(this.currentTrack && this.currentTrack.id ? { notTrackId: this.currentTrack.id } : null);
             // show the next queued track at once; the poll after the command confirms it
@@ -1320,6 +1356,13 @@ class SpotifyClient {
     }
 
     prevTrack() {
+        if (this.losslessMode && this._losslessQueue) {
+            const q = this._losslessQueue;
+            const idx = this.progressMs > 3000 ? q.index : Math.max(0, q.index - 1);
+            if (q.playlist) return this.playTrack(q.playlist, idx);
+            return this._playLosslessFirst(q.list, idx, null,
+                () => this._connectPlayQueued(q.list[idx]));
+        }
         if (this.isOnline) {
             this._cmd();
             this.progressMs = 0;
@@ -1450,7 +1493,100 @@ class SpotifyClient {
         this.ensureTracks(playlist);
     }
 
+
+    /* ---------- Lossless-first (brandy/mods) ---------- */
+
+    losslessEnabled() {
+        return !!this.lossless && this.isOnline &&
+            !(this.ctx.settings && this.ctx.settings.get('lossless') === 'off');
+    }
+
+    /**
+     * Play list[index] lossless-first. `connect` is the original Connect
+     * starter for the same track. Queue context is kept for auto-advance
+     * and next/previous while the car player is sounding.
+     */
+    async _playLosslessFirst(list, index, playlist, connect) {
+        const track = list && list[index];
+        if (!track || !this.losslessEnabled()) return connect();
+        this._losslessQueue = { list, index, playlist: playlist || null };
+        this.currentTrack = track;
+        this.progressMs = 0;
+        this.lastTickTime = Date.now();
+        this.isPlaying = false;
+        const ok = await this.lossless.play(track);
+        if (!ok) {
+            // no true FLAC (or superseded): original Connect playback
+            if (this._losslessQueue && this._losslessQueue.list === list &&
+                this._losslessQueue.index === index) this._losslessQueue = null;
+            this.losslessMode = false;
+            return connect();
+        }
+        this.losslessMode = true;
+        this.isPlaying = true;
+        this.progressMs = 0;
+        this.lastTickTime = Date.now();
+        // silence Connect so the phone does not sound over the car player
+        if (this.token) this._request('PUT', '/v1/me/player/pause').catch(() => {});
+        this.notify('FLAC 无损播放');
+        const next = list[index + 1];
+        if (next) this.lossless.prefetch(next).catch(() => {});
+    }
+
+    _losslessAdvance() {
+        if (!this.losslessMode || !this._losslessQueue) return;
+        const q = this._losslessQueue;
+        const next = q.index + 1;
+        if (next >= q.list.length) {
+            this.losslessMode = false;
+            this.isPlaying = false;
+            this._losslessQueue = null;
+            return;
+        }
+        if (q.playlist) this.playTrack(q.playlist, next);
+        else this._playLosslessFirst(q.list, next, null,
+            () => this._connectPlayQueued(q.list[next]));
+    }
+
+    async _stopLossless() {
+        if (!this.lossless) return;
+        this.losslessMode = false;
+        this._losslessQueue = null;
+        await this.lossless.stop();
+    }
+
     playTrack(playlist, index) {
+        const list = (playlist && playlist.tracks) || [];
+        if (!list[index] || !this.losslessEnabled()) {
+            if (this.losslessMode) this._stopLossless().catch(() => {});
+            return this._connectPlayTrack(playlist, index);
+        }
+        this.currentPlaylist = playlist;
+        this.trackIndex = index;
+        return this._playLosslessFirst(list, index, playlist,
+            () => this._connectPlayTrack(playlist, index));
+    }
+
+    playLikedSong(index) {
+        const list = this.likedSongs || [];
+        if (!list[index] || !this.losslessEnabled()) {
+            if (this.losslessMode) this._stopLossless().catch(() => {});
+            return this._connectPlayLikedSong(index);
+        }
+        return this._playLosslessFirst(list, index, null,
+            () => this._connectPlayLikedSong(index));
+    }
+
+    playQueued(trk) {
+        if (!trk || !this.losslessEnabled()) {
+            if (this.losslessMode) this._stopLossless().catch(() => {});
+            return this._connectPlayQueued(trk);
+        }
+        return this._playLosslessFirst([trk], 0, null,
+            () => this._connectPlayQueued(trk));
+    }
+
+    _connectPlayTrack(playlist, index) {
         this.currentPlaylist = playlist;
         this.trackIndex = index;
         if (playlist.tracks && playlist.tracks[index]) {
@@ -1475,6 +1611,7 @@ class SpotifyClient {
 
     /** Jump to positionMs in the song that plays. */
     seek(positionMs) {
+        if (this.losslessMode) return Promise.resolve();   // car player has no seek here
         const dur = this.currentTrack && this.currentTrack.durationMs;
         if (!dur) return Promise.resolve();
         const pos = Math.max(0, Math.min(dur - 1000, Math.round(positionMs)));
@@ -1490,7 +1627,7 @@ class SpotifyClient {
      * A song from Up Next: played on in what plays now (its playlist / album / Liked Songs, from that
      * song on), or alone where the context does not have it (a song queued by hand).
      */
-    playQueued(trk) {
+    _connectPlayQueued(trk) {
         if (!trk || !trk.uri) return Promise.resolve();
         this.currentTrack = trk;
         this.isPlaying = true;

@@ -1,29 +1,128 @@
 {
   "id": "spotify",
   "title": "Spotify",
-  "description": "Spotify Connect cockpit player and cover-art library browser for BMW iDrive 7",
-  "version": "2.0.0",
+  "description": "Spotify 真歌单，点歌先找酷狗/酷我/咪咕真 FLAC 车机内无损播放，没有走 Connect 兜底（需 Premium）。歌词汽水/QQ/网易云/酷狗逐字，15段EQ预设经 DSP 服务作用于 CarPlay 兜底。连手机热点，一首约30MB流量。",
+  "version": "2.0.1",
   "vendor": "custom",
   "loggingId": "OASP",
   "iconGlyph": "music",
   "mguInternet": true,
-  "mguHmi": ["ID7"],
-  "requires": { "idrive7-renderd": "2.1.7", "mgu-inputgate": "1.0.0" },
+  "mguHmi": [
+    "ID7"
+  ],
+  "requires": {
+    "idrive7-renderd": "2.1.7",
+    "mgu-inputgate": "1.0.0"
+  },
   "screens": [
     {
       "name": "MAIN",
       "kind": "canvas",
       "title": "Spotify",
       "buttons": [
-        ["BTN_PAGE", "Next page"],
-        ["BTN_SETTINGS", "Settings"]
+        [
+          "BTN_PAGE",
+          "下一页"
+        ],
+        [
+          "BTN_SETTINGS",
+          "设置"
+        ]
       ]
     }
   ],
   "settings": [
-    {"key": "demo", "label": "Playback mode", "type": "choice", "default": "off",
-     "options": [["off", "Online Mode (Default)"], ["on", "Demo Mode (Offline)"]]},
-    {"key": "pollRate", "label": "Playback sync rate", "type": "number", "unit": "s", "default": 2,
-     "steps": [1, 2, 3, 5, 10]}
-  ]
+    {
+      "key": "lossless",
+      "label": "无损优先",
+      "type": "choice",
+      "default": "on",
+      "options": [
+        [
+          "on",
+          "开（有无损播无损）"
+        ],
+        [
+          "off",
+          "关（只走 Spotify）"
+        ]
+      ]
+    },
+    {
+      "key": "eq",
+      "label": "15段EQ预设",
+      "type": "choice",
+      "default": "on",
+      "options": [
+        [
+          "on",
+          "开"
+        ],
+        [
+          "off",
+          "关"
+        ]
+      ]
+    },
+    {
+      "key": "demo",
+      "label": "播放模式",
+      "type": "choice",
+      "default": "off",
+      "options": [
+        [
+          "off",
+          "在线模式"
+        ],
+        [
+          "on",
+          "演示模式（离线）"
+        ]
+      ]
+    },
+    {
+      "key": "pollRate",
+      "label": "播放同步率",
+      "type": "number",
+      "unit": "s",
+      "default": 2,
+      "steps": [
+        1,
+        2,
+        3,
+        5,
+        10
+      ]
+    }
+  ],
+  "maxDiskUsage": 1073741824,
+  "signals": {
+    "de.bmw.infotainment.entertainment.mediaplayer.MediaPlayer": {
+      "_broadcasts": [
+        "playbackErrorEvent"
+      ],
+      "_instances": [
+        "OapGenericMedia"
+      ],
+      "_methods": [
+        "playFile",
+        "sendButtonEvent"
+      ],
+      "_optional": "宝马播放器不可用",
+      "currentItemTime": "r",
+      "playerCapabilities": "r",
+      "playerState": "r"
+    },
+    "org.genivi.am.commandinterface.CommandControl": {
+      "_instances": "1",
+      "_methods": [
+        "getListMainSources",
+        "getListMainSinks",
+        "getListMainConnections",
+        "connect",
+        "disconnect"
+      ],
+      "_optional": "经宝马媒体源的车机输出"
+    }
+  }
 }
