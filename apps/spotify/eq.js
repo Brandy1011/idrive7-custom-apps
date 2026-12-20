@@ -15,8 +15,8 @@ const FREQUENCIES = [25, 40, 63, 100, 160, 250, 400, 630, 1000, 1600, 2500, 4000
 const GAINS = [0, 2, 3, 2, 1, 0, -2, -1, 0, 1, 2, 1, 2, 2, 1];
 const PREAMP_DB = -3;
 
-function preset() {
-    return { enabled: true, preampDb: PREAMP_DB, autoHeadroom: true,
+function preset(enabled) {
+    return { enabled: enabled !== false, preampDb: PREAMP_DB, autoHeadroom: true,
         bands: FREQUENCIES.map((frequencyHz, i) => ({ frequencyHz, gainDb: GAINS[i], q: 1.4, type: 'peak' })) };
 }
 
@@ -40,14 +40,14 @@ function request(op, runtime) {
     });
 }
 
-/** Apply the preset if the DSP service answers; resolves status text. */
-async function applyPreset(log) {
+/** Apply (or disable) the preset if the DSP service answers; resolves status text. */
+async function applyPreset(log, enabled) {
     try {
         const status = await request({ op: 'get' });
         const revision = status && status.revision;
-        await request({ op: 'set', config: preset(), expectedRevision: revision });
-        if (log) log.info('[eq] Vitrine 15-band preset applied to DSP service');
-        return 'EQ 已应用（CarPlay 兜底）';
+        await request({ op: 'set', config: preset(enabled), expectedRevision: revision });
+        if (log) log.info('[eq] Vitrine 15-band preset ' + (enabled === false ? 'disabled' : 'applied'));
+        return enabled === false ? 'EQ 已关' : 'EQ 已应用（CarPlay 兜底）';
     } catch (e) {
         if (log) log.info('[eq] DSP service not available: ' + (e.message || e));
         return 'EQ 服务未装';

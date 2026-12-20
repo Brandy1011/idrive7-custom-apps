@@ -337,6 +337,7 @@ mgu.run({
         // the demo switched on or off (Settings, or the offline screen's button): its data in or out
         settings.onChange((k, v) => {
             if (k === 'bg') { render(); return; }
+            if (k === 'eq') { spotify.setEq(v !== 'off'); render(); return; }
             if (k !== 'demo') return;
             spotify.setDemoMode(v === 'on');
             if (v !== 'on' && !spotify.isAuthenticated()) page = 3;      // to the pairing QR
@@ -974,7 +975,8 @@ mgu.run({
          * on the left stay plain: title, a progress line in the M blues, five controls and the heart.
          */
         function upNext(curTrk) {
-            if (spotify.remoteQueue && spotify.remoteQueue.length) return spotify.remoteQueue;
+            const queued = spotify.upNextTracks ? spotify.upNextTracks() : spotify.remoteQueue;
+            if (queued && queued.length) return queued;
             const from = spotify.currentPlaylist && spotify.currentPlaylist.tracks ? spotify.currentPlaylist.tracks
                 : spotify.likedSongs && spotify.likedSongs.length ? spotify.likedSongs : [];
             const i = from.findIndex((x) => curTrk && x.id === curTrk.id);
@@ -984,7 +986,8 @@ mgu.run({
             // what plays now, from this song on (a song queued by hand: that song alone)
             const pl = spotify.currentPlaylist;
             const pIdx = !spotify.contextUri && pl && pl.tracks ? pl.tracks.findIndex((x) => x.id === trk.id) : -1;
-            if (pIdx >= 0) runBusy('start', () => spotify.playTrack(pl, pIdx), key);
+            if (spotify.losslessMode) runBusy('start', () => spotify.playUpcomingTrack(trk), key);
+            else if (pIdx >= 0) runBusy('start', () => spotify.playTrack(pl, pIdx), key);
             else runBusy('start', () => spotify.playQueued(trk), key);
         }
 
@@ -1025,7 +1028,7 @@ mgu.run({
                     S.softEllipse(cv, W * (0.5 + 0.18 * Math.sin(bgT * 0.11)), bottom * 0.72, 620, 240, acc, 0.16);
                     S.softEllipse(cv, W * (0.5 - 0.22 * Math.cos(bgT * 0.07)), bottom * 0.3, 520, 200, selC, 0.12);
                 }
-                const bars = 72, bw = W / bars, amp = isPlaying ? 1 : 0.22;
+                const bars = 72, bw = W / bars, amp = isPlaying ? 1 : 0.05;
                 for (let i = 0; i < bars; i++) {
                     const v = Math.abs(Math.sin(bgT * 2.1 + i * 0.55) * 0.55
                         + Math.sin(bgT * 3.7 + i * 1.31) * 0.3 + Math.sin(bgT * 1.3 + i * 0.21) * 0.35);
@@ -1117,12 +1120,21 @@ mgu.run({
                 if (at && at.current && cv.d) {
                     const words = at.current.words && at.current.words.length
                         ? at.current.words : [{ t: at.current.t, text: at.current.text }];
+                    // long lines shrink to fit instead of running under Up Next
+                    let lySize = sz(cv, 20);
+                    const lyW = words.reduce((s, w) => s + lyricFont.measure('regular', w.text, lySize), 0);
+                    if (lyW > mw) lySize = Math.max(11, Math.floor(lySize * mw / lyW));
                     let pen = mx;
                     words.forEach((w, wi) => {
                         const col = wi <= at.wordIndex ? '#1db954' : t.text;
-                        pen += lyricFont.draw(cv, 'regular', w.text, pen, lyY, sz(cv, 20), col) ;
+                        pen += lyricFont.draw(cv, 'regular', w.text, pen, lyY, lySize, col) ;
                     });
-                    if (at.next) lyricFont.draw(cv, 'regular', at.next.text, mx, lyY + sz(cv, 26), sz(cv, 15), t.dim);
+                    if (at.next) {
+                        let nxSize = sz(cv, 15);
+                        const nxW = lyricFont.measure('regular', at.next.text, nxSize);
+                        if (nxW > mw) nxSize = Math.max(10, Math.floor(nxSize * mw / nxW));
+                        lyricFont.draw(cv, 'regular', at.next.text, mx, lyY + sz(cv, 26), nxSize, t.dim);
+                    }
                     if (spotify.lyrics.source)
                         cv.text(spotify.lyrics.source + '歌词', mx + mw, lyY, lab, t.dim, { align: 'right' });
                 } else if (spotify.lyrics.state === 'loading') {
@@ -1349,6 +1361,8 @@ mgu.run({
                 Math.floor((spotify.progressMs || 0) / 1000), spotify.contextUri, spotify.activeDevice,
                 (spotify.playlists || []).length, pl ? pl.id + ':' + ((pl.tracks && pl.tracks.length) || 0) : '',
                 (spotify.likedSongs || []).length, spotify.likedTotal, (spotify.remoteQueue || []).length,
+                spotify.losslessMode, spotify.carQuality, spotify.eqStatus,
+                spotify.lyrics ? spotify.lyrics.state + ':' + spotify.lyrics.source : '',
                 (spotify.devices || []).map((d) => d.id + (d.isActive ? '*' : '')).join(','),
                 artManager.hasArt, artManager.currentUrl, artManager.queueSig(), artManager.thumbSig(), n && Date.now() - n.at <= NOTICE_MS ? n.text : ''].join('|');
         }
@@ -1356,7 +1370,7 @@ mgu.run({
         /** The loop's frame: drawn while something moves (music, a spinner, cover transition), on a change, or once a second. */
         function loopFrame() {
             const sliding = trackSlideAt && Date.now() - trackSlideAt < TRACK_SLIDE_MS + 50;
-            const bgAnim = page === 2 && settings.get('bg') !== 'black' && settings.get('bg') !== 'still';
+            const bgAnim = page === 2 && spotify.isPlaying && settings.get('bg') !== 'black' && settings.get('bg') !== 'still';
             const moving = spotify.isPlaying || sliding || bgAnim || Object.keys(busy).some(isBusy) || spotify.isLoadingPlaylists || spotify.isLoadingLiked;
             if (!moving && Date.now() - lastDrawAt < 1000) {
                 spotify.tick();                 // the polls go on

@@ -34,13 +34,24 @@ class LyricsChain {
         this.source = '';
         this.state = 'idle';     // idle | loading | synced | none
         this._gen = 0;
+        this._noneAt = 0;
+    }
+
+    clear() {
+        this._gen++;
+        this.trackKey = '';
+        this.lines = [];
+        this.source = '';
+        this.state = 'idle';
+        this._noneAt = 0;
     }
 
     /** Ask for a track's lyrics (no-op when already asked). */
     want(track) {
         if (!track || !track.title) return;
         const key = track.id || (track.title + '\n' + track.artist);
-        if (key === this.trackKey) return;
+        // a miss (network down, source hiccup) is retried, not remembered for the whole drive
+        if (key === this.trackKey && !(this.state === 'none' && Date.now() - this._noneAt > 60000)) return;
         this.trackKey = key;
         this.lines = [];
         this.source = '';
@@ -64,14 +75,23 @@ class LyricsChain {
             }
             if (gen !== this._gen) return;
             if (held) {
-                this.lines = held.lines.map((l) => ({ t: l.t, text: toSimplified(l.text),
-                    words: (l.words || []).map((w) => ({ t: w.t, d: w.d, text: toSimplified(w.text) })) }));
+                // sources are not all tidy: drop junk times, sort lines and words,
+                // or at() stops at the first out-of-order line and lyrics freeze
+                this.lines = held.lines
+                    .filter((l) => l && isFinite(l.t) && l.t >= 0 && l.text)
+                    .map((l) => ({ t: l.t, text: toSimplified(l.text),
+                        words: (l.words || []).filter((w) => w && isFinite(w.t) && w.text)
+                            .map((w) => ({ t: w.t, d: w.d || 0, text: toSimplified(w.text) }))
+                            .sort((a, b) => a.t - b.t) }))
+                    .sort((a, b) => a.t - b.t);
                 this.source = NAMES[held.source] || held.source || '';
-                this.state = 'synced';
+                this.state = this.lines.length ? 'synced' : 'none';
+                if (!this.lines.length) this._noneAt = Date.now();
             } else {
                 this.state = 'none';
+                this._noneAt = Date.now();
             }
-        })().catch(() => { if (gen === this._gen) this.state = 'none'; });
+        })().catch(() => { if (gen === this._gen) { this.state = 'none'; this._noneAt = Date.now(); } });
     }
 
     /** Current and next line at positionMs, with word progress. */
