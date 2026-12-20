@@ -336,6 +336,7 @@ mgu.run({
         let showPhoneQr = false;        // Connect, paired: the phone page's QR code in place of the account card
         // the demo switched on or off (Settings, or the offline screen's button): its data in or out
         settings.onChange((k, v) => {
+            if (k === 'bg') { render(); return; }
             if (k !== 'demo') return;
             spotify.setDemoMode(v === 'on');
             if (v !== 'on' && !spotify.isAuthenticated()) page = 3;      // to the pairing QR
@@ -1011,14 +1012,52 @@ mgu.run({
             const slideRaw = trackSlideAt ? Math.max(0, 1 - (Date.now() - trackSlideAt) / TRACK_SLIDE_MS) : 0;
             const slide = slideRaw * slideRaw * (3 - 2 * slideRaw);   // smoothstep 1 -> 0
 
-            // the ground: the cover, very blurred and dark, then darker towards the text and the bottom
-            if (gpu && curTrk && artManager.hasArt) {
+            // the ground, Vitrine-style background effects (settings: bg): fluid pools of cover
+            // colour drifting, the blurred cover slowly zooming/panning, a spectrum visualizer,
+            // plain black, or the still blurred cover. Darker towards the text and the bottom.
+            const bgMode = settings.get('bg') || 'fluid';
+            const bgT = Date.now() / 1000;
+            if (bgMode === 'black') {
+                cv.fillRect(0, 0, W, bottom, '#000000');
+            } else if (bgMode === 'visualizer') {
+                cv.fillRect(0, 0, W, bottom, '#05070a');
+                if (gpu) {
+                    S.softEllipse(cv, W * (0.5 + 0.18 * Math.sin(bgT * 0.11)), bottom * 0.72, 620, 240, acc, 0.16);
+                    S.softEllipse(cv, W * (0.5 - 0.22 * Math.cos(bgT * 0.07)), bottom * 0.3, 520, 200, selC, 0.12);
+                }
+                const bars = 72, bw = W / bars, amp = isPlaying ? 1 : 0.22;
+                for (let i = 0; i < bars; i++) {
+                    const v = Math.abs(Math.sin(bgT * 2.1 + i * 0.55) * 0.55
+                        + Math.sin(bgT * 3.7 + i * 1.31) * 0.3 + Math.sin(bgT * 1.3 + i * 0.21) * 0.35);
+                    const bh = Math.max(4, v * bottom * 0.52 * amp);
+                    cv.roundRect(i * bw + 2, bottom - bh, bw - 4, bh, 3, withAlpha(acc, 0.16 + v * 0.3));
+                }
+                S.shadeY(cv, 0, 0, W, bottom * 0.55, '#05070a', 0.55, 0);
+            } else if (gpu && curTrk && artManager.hasArt) {
                 cv.clip(0, 0, W, bottom);
-                cv.image(ART_GROUND_ID, -160, -620, 1920, 1920, 0);
+                if (bgMode === 'animated') {
+                    const zoom = 1920 * (1.06 + 0.05 * Math.sin(bgT * 0.09));
+                    cv.image(ART_GROUND_ID, (W - zoom) / 2 + 46 * Math.sin(bgT * 0.05),
+                        -620 - (zoom - 1920) / 2 + 30 * Math.cos(bgT * 0.04), zoom, zoom, 0);
+                } else if (bgMode === 'fluid') {
+                    cv.image(ART_GROUND_ID, -220 + 60 * Math.sin(bgT * 0.06),
+                        -660 + 44 * Math.cos(bgT * 0.045), 2040, 2040, 0);
+                } else {
+                    cv.image(ART_GROUND_ID, -160, -620, 1920, 1920, 0);
+                }
                 cv.noclip();
+                if (bgMode === 'fluid') {
+                    S.softEllipse(cv, W * (0.28 + 0.16 * Math.sin(bgT * 0.13)), bottom * (0.34 + 0.2 * Math.cos(bgT * 0.09)), 560, 260, acc, 0.2);
+                    S.softEllipse(cv, W * (0.74 + 0.14 * Math.cos(bgT * 0.1)), bottom * (0.62 + 0.18 * Math.sin(bgT * 0.08)), 620, 280, selC, 0.16);
+                    S.softEllipse(cv, W * (0.52 + 0.2 * Math.sin(bgT * 0.07 + 2)), bottom * (0.16 + 0.12 * Math.cos(bgT * 0.12)), 440, 200, '#ffffff', 0.07);
+                }
                 S.shadeX(cv, 0, 0, 1000, bottom, t.bg, 0.72, 0.34);
                 S.shadeX(cv, 1000, 0, W - 1000, bottom, t.bg, 0.34, 0.56);
                 S.shadeY(cv, 0, bottom - 220, W, 220, t.bg, 0, 0.9);
+            } else if (bgMode === 'fluid' || bgMode === 'animated') {
+                // software canvas / no cover yet: drifting colour washes stand in for the cover
+                S.shadeX(cv, 0, 0, W, bottom, acc, 0.1 + 0.05 * Math.sin(bgT * 0.13), 0.02);
+                S.shadeY(cv, 0, 0, W, bottom, selC, 0.02, 0.1 + 0.05 * Math.cos(bgT * 0.09));
             }
 
             if (!curTrk) {
@@ -1305,7 +1344,7 @@ mgu.run({
         function frameSig() {
             const trk = spotify.currentTrack, pl = spotify.currentPlaylist, n = spotify.notice;
             return [page, showPhoneQr, selectedPlaylistIdx, playlistScroll, trackScroll, likedScroll,
-                settings.get('demo'), spotify.hasInternet, spotify.isAuthenticated(),
+                settings.get('demo'), settings.get('bg'), spotify.hasInternet, spotify.isAuthenticated(),
                 trk ? trk.id : '', spotify.isPlaying, spotify.stalled, spotify.shuffle, spotify.repeat, spotify.isCurrentLiked,
                 Math.floor((spotify.progressMs || 0) / 1000), spotify.contextUri, spotify.activeDevice,
                 (spotify.playlists || []).length, pl ? pl.id + ':' + ((pl.tracks && pl.tracks.length) || 0) : '',
@@ -1317,7 +1356,8 @@ mgu.run({
         /** The loop's frame: drawn while something moves (music, a spinner, cover transition), on a change, or once a second. */
         function loopFrame() {
             const sliding = trackSlideAt && Date.now() - trackSlideAt < TRACK_SLIDE_MS + 50;
-            const moving = spotify.isPlaying || sliding || Object.keys(busy).some(isBusy) || spotify.isLoadingPlaylists || spotify.isLoadingLiked;
+            const bgAnim = page === 2 && settings.get('bg') !== 'black' && settings.get('bg') !== 'still';
+            const moving = spotify.isPlaying || sliding || bgAnim || Object.keys(busy).some(isBusy) || spotify.isLoadingPlaylists || spotify.isLoadingLiked;
             if (!moving && Date.now() - lastDrawAt < 1000) {
                 spotify.tick();                 // the polls go on
                 if (frameSig() === lastSig) return Promise.resolve();
