@@ -5,8 +5,8 @@
  * are menu screens whose text the head unit renders itself, so no baked-glyph
  * canvas text (and no '?' for rare characters) anywhere. The now-playing page
  * puts a cover banner (artwork + background effects + progress, no text in the
- * image) above the native system-font title/lyrics, so cover and lyrics share
- * one screen; the full-screen cover page is the same canvas without words.
+ * image) above the native system-font title and single lyric line, so
+ * cover and lyrics share one screen; the full-screen cover page is the same canvas without words.
  */
 const mgu = require('./kit/mgu');
 const { withAlpha } = require('./kit/canvas');
@@ -462,20 +462,17 @@ mgu.run({
             syncList();
             syncConnect();
 
-            let lyric = '', next = '', source = '';
+            let lyric = '';
             if (spotify.lyrics) {
                 const at = spotify.lyrics.at(spotify.progressMs);
-                if (at && at.current) { lyric = at.current.text || ''; next = at.next ? at.next.text : ''; }
+                if (at && at.current) lyric = at.current.text || '';
                 else if (spotify.lyrics.state === 'loading') lyric = '歌词加载中…';
-                source = spotify.lyrics.source ? spotify.lyrics.source + '歌词' : '';
             }
+            setText('NP_LYRIC', lyric);
             setText('NP_TITLE', trk ? trk.title : '没有在播放');
             setText('NP_ARTIST', trk ? (trk.artist || '') + (trk.album ? '  ·  ' + trk.album : '') : '');
-            setText('NP_QUALITY', trk ? qualityText() + '  ·  ' + fmtTime(spotify.progressMs) + ' / ' + fmtTime(trk.durationMs)
-                + (spotify.activeDevice ? '  ·  ' + spotify.activeDevice : '') : '');
-            setText('NP_LYRIC', lyric);
-            setText('NP_NEXT', next);
-            setText('NP_SOURCE', noticeText() || gateText() || source);
+            setText('NP_QUALITY', noticeText() || gateText() || (trk ? qualityText() + '  ·  ' + fmtTime(spotify.progressMs) + ' / ' + fmtTime(trk.durationMs)
+                + (spotify.activeDevice ? '  ·  ' + spotify.activeDevice : '') : ''));
             setText('NP_PLAY', spotify.isPlaying ? '暂停' : '播放');
             setText('NP_SHUFFLE', '随机播放：' + (spotify.shuffle ? '开' : '关'));
             setText('NP_REPEAT', '循环：' + (spotify.repeat === 'track' ? '单曲' : spotify.repeat === 'context' ? '列表' : '关'));
@@ -692,7 +689,9 @@ mgu.run({
                 drawMiniEqualizer(cv, artX + artSz / 2, artY + artSz / 2, isPlaying ? acc : t.dim, isPlaying, spectrumSeed);
             }
             cv.strokeRoundRect(artX + 0.5, artY + 0.5, artSz - 1, artSz - 1, artR, 1, withAlpha('#ffffff', 0.14));
-            // up-next covers, right side
+            // up-next covers, right side (the lyric line itself is the native
+            // system-font row under this banner: menu rows are full width, so
+            // a system-font line cannot sit beside the cover inside the image)
             const upcoming = upNext();
             artManager.loadQueue(upcoming.slice(0, 4).map((u) => u.albumArt));
             const q = 150, qx = BW - 28 - q - Math.round(q * 0.62) - Math.round(q * 0.36);
@@ -708,7 +707,6 @@ mgu.run({
                 else cv.roundRect(dst[0], dst[1], dst[2], dst[2], cr, withAlpha('#ffffff', 0.05 - k * 0.01));
                 if (k === 0) cv.strokeRoundRect(dst[0] + 0.5, dst[1] + 0.5, dst[2] - 1, dst[2] - 1, cr, 1, withAlpha('#ffffff', 0.14));
             }
-            // progress under the cover-to-queue span
             const mx = artX + artSz + 36, mw = qx - mx - 28;
             const dur = curTrk.durationMs || 1, pFrac = Math.min(1, Math.max(0, spotify.progressMs / dur));
             S.progress(cv, mx, BH - 42, mw, pFrac, t);
