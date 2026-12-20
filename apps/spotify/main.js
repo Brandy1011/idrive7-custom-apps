@@ -1102,46 +1102,9 @@ mgu.run({
                 cv.text(fitText(cv, devLabel, mw - 20, lab), mx + 18, 90, lab, t.dim);
             }
             const titleY = 90 + 12 + tSize * 0.94, artistY = titleY + aSize + 12, albumY = artistY + alSize + 10;
-            cv.text(fitText(cv, curTrk.title, mw, tSize, { font: 'bold' }), mx, titleY, tSize, t.text, { font: 'bold' });
-            cv.text(fitText(cv, curTrk.artist, mw, aSize), mx, artistY, aSize, t.text);
-            const ctxUri = spotify.contextUri || '';
-            let from = '';
-            if (/:collection$/.test(ctxUri)) from = '喜欢的歌曲';
-            else if (/:playlist:/.test(ctxUri)) { const pl = (spotify.playlists || []).find((p) => p.uri === ctxUri); from = pl ? pl.name : 'a playlist'; }
-            else if (/:artist:/.test(ctxUri)) from = curTrk.artist;
-            const albumLine = [curTrk.album, from && from !== curTrk.album ? 'from ' + from : ''].filter(Boolean).join('  ·  ');
-            if (albumLine) cv.text(fitText(cv, albumLine, mw, alSize), mx, albumY, alSize, t.dim);
-            // lyrics (Qishui/QQ/NetEase/Kugou word-timed chain), current line
-            // word-highlighted, next line dim; drawn with the bundled GB2312
-            // atlas so lyric characters are not missing glyphs
-            if (spotify.lyrics) {
-                const at = spotify.lyrics.at(spotify.progressMs);
-                const lyY = albumY + sz(cv, 34);
-                if (at && at.current && cv.d) {
-                    const words = at.current.words && at.current.words.length
-                        ? at.current.words : [{ t: at.current.t, text: at.current.text }];
-                    // long lines shrink to fit instead of running under Up Next
-                    let lySize = sz(cv, 20);
-                    const lyW = words.reduce((s, w) => s + lyricFont.measure('regular', w.text, lySize), 0);
-                    if (lyW > mw) lySize = Math.max(11, Math.floor(lySize * mw / lyW));
-                    let pen = mx;
-                    words.forEach((w, wi) => {
-                        const col = wi <= at.wordIndex ? '#1db954' : t.text;
-                        pen += lyricFont.draw(cv, 'regular', w.text, pen, lyY, lySize, col) ;
-                    });
-                    if (at.next) {
-                        let nxSize = sz(cv, 15);
-                        const nxW = lyricFont.measure('regular', at.next.text, nxSize);
-                        if (nxW > mw) nxSize = Math.max(10, Math.floor(nxSize * mw / nxW));
-                        lyricFont.draw(cv, 'regular', at.next.text, mx, lyY + sz(cv, 26), nxSize, t.dim);
-                    }
-                    if (spotify.lyrics.source)
-                        cv.text(spotify.lyrics.source + '歌词', mx + mw, lyY, lab, t.dim, { align: 'right' });
-                } else if (spotify.lyrics.state === 'loading') {
-                    cv.text('歌词加载中…', mx, lyY, lab, t.dim);
-                }
-            }
-
+            // 歌名/歌手/歌词优先系统字库: native RHMI text screen (歌词 button),
+            // canvas keeps cover + background effects only (no baked-font text, no word highlight)
+            cv.text('歌名歌词在原生页', mx, titleY, aSize, t.dim);
 
             // controls sizing first (adaptive to mw so Repeat and Heart never overlap even on 8.8" panels)
             const playR = Math.min(sz(cv, 26), Math.floor(mw * 0.082));
@@ -1451,6 +1414,34 @@ mgu.run({
         }
 
         /* ---------- HMI Button & Touch Interactions ---------- */
+        /* Native RHMI text (system font): title/artist/lyrics, no baked glyphs */
+        const nativeCache = {};
+        function syncNative() {
+            const trk = spotify.currentTrack;
+            let lyric = '', next = '', source = '';
+            if (spotify.lyrics) {
+                const at = spotify.lyrics.at(spotify.progressMs);
+                if (at && at.current) { lyric = at.current.text || ''; next = at.next ? at.next.text : ''; }
+                else if (spotify.lyrics.state === 'loading') lyric = '歌词加载中…';
+                source = spotify.lyrics.source ? spotify.lyrics.source + '歌词' : '';
+            }
+            const vals = {
+                NP_TITLE: trk ? trk.title : '没有在播放',
+                NP_ARTIST: trk ? trk.artist : '',
+                NP_QUALITY: trk ? (spotify.losslessMode ? (spotify.carQuality === 'lossy' ? '国内有损' : 'FLAC 无损') : 'Spotify Connect') + (trk.album ? '  ·  ' + trk.album : '') : '',
+                NP_LYRIC: lyric, NP_NEXT: next, NP_SOURCE: source,
+            };
+            Object.keys(vals).forEach((k) => {
+                if (nativeCache[k] !== vals[k]) { nativeCache[k] = vals[k]; ui.text(k, vals[k]); }
+            });
+        }
+        setInterval(syncNative, 500);
+        ui.onClick('BTN_NOW', () => { syncNative(); return ui.open('NOWPLAYING'); });
+        ui.onClick('NP_BACK', () => ui.close('NOWPLAYING'));
+        ui.onClick('NP_PREV', () => runBusy('transport', () => spotify.prevTrack(), 'prev'));
+        ui.onClick('NP_PLAY', () => runBusy('transport', () => spotify.togglePlay()));
+        ui.onClick('NP_NEXTBTN', () => runBusy('transport', () => spotify.nextTrack(), 'next'));
+
         ui.onClick('BTN_PAGE', () => { page = (page + 1) % PAGES.length; return render(); });
         ctx.onTab((idx) => { page = idx; showPhoneQr = false; return render(); });
 

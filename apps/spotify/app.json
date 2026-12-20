@@ -1,8 +1,8 @@
 {
   "id": "spotify",
   "title": "Spotify",
-  "description": "Spotify 真歌单，点歌先找酷狗/酷我/咪咕真 FLAC 车机内无损播放，没有走国内普通音质车机播，再没有走 Connect 兜底（需 Premium）。歌词汽水/QQ/网易云/酷狗逐字，苹果歌词兜底，播放背景流体/动态封面/可视化/黑屏，15段EQ预设经 DSP 服务作用于 CarPlay 兜底。连手机热点，无损一首约30MB流量。",
-  "version": "2.0.10",
+  "description": "Spotify 真歌单，点歌先找酷狗/酷我/咪咕真 FLAC 车机内无损播放，没有走国内普通音质车机播，再没有走 Connect 兜底（需 Premium）。歌名歌手歌词走车机系统字库原生文本（歌词汽水/QQ/网易云/酷狗，苹果兜底，无逐字高亮），播放背景流体/动态封面/可视化/黑屏，15段EQ预设经 DSP 服务作用于 CarPlay 兜底。连手机热点，无损一首约30MB流量。",
+  "version": "2.0.11",
   "vendor": "custom",
   "loggingId": "OASP",
   "iconGlyph": "music",
@@ -28,6 +28,77 @@
         [
           "BTN_SETTINGS",
           "设置"
+        ],
+        [
+          "BTN_NOW",
+          "歌词"
+        ]
+      ]
+    },
+    {
+      "name": "NOWPLAYING",
+      "kind": "menu",
+      "title": "正在播放",
+      "items": [
+        [
+          "header",
+          "NP_HEAD",
+          "正在播放"
+        ],
+        [
+          "text",
+          "NP_TITLE",
+          ""
+        ],
+        [
+          "text",
+          "NP_ARTIST",
+          ""
+        ],
+        [
+          "text",
+          "NP_QUALITY",
+          ""
+        ],
+        [
+          "header",
+          "NP_LYRIC_HEAD",
+          "歌词"
+        ],
+        [
+          "text3",
+          "NP_LYRIC",
+          ""
+        ],
+        [
+          "text",
+          "NP_NEXT",
+          ""
+        ],
+        [
+          "text",
+          "NP_SOURCE",
+          ""
+        ],
+        [
+          "button",
+          "NP_PREV",
+          "上一曲"
+        ],
+        [
+          "button",
+          "NP_PLAY",
+          "播放 / 暂停"
+        ],
+        [
+          "button",
+          "NP_NEXTBTN",
+          "下一曲"
+        ],
+        [
+          "button",
+          "NP_BACK",
+          "返回封面"
         ]
       ]
     }
