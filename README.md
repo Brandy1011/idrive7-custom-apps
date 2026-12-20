@@ -4,13 +4,13 @@ Three apps for BMW iDrive 7 head units (MGU), installed through the [MGU Store](
 
 | App | Version | Internet | Reads from the car |
 | :--- | :---: | :---: | :--- |
-| [Spotify](#spotify) | 2.0.0 | Yes | Nothing |
+| [Spotify](#spotify) | 2.0.3 | Yes | Nothing |
 | [M-Copilot](#m-copilot) | 2.0.0 | Yes | Driving signals, service list, fault memory (read-only) |
 | [Speed Limit](#speed-limit) | 1.0.13 | No | Position, speed and power state (read-only) |
 
 ## Install
 
-1. In the car, open **MGU Store > Sources > Add source** and enter `hexlay/idrive7-custom-apps`.
+1. In the car, open **MGU Store > Sources > Add source** and enter `Brandy1011/idrive7-custom-apps` and select branch `brandy/mods` (the default branch is the unmodified upstream).
 2. For Spotify and M-Copilot, add `cauliflowermossgrape/idrive7-apps` as a source too, and install the renderer (`idrive7-renderd`) and the controller gate (`mgu-inputgate`) from it. Most cars that run these apps already have them. Speed Limit needs neither.
 3. Install the apps. New versions show up in the store.
 
@@ -23,6 +23,8 @@ On older firmware (such as MainApp 6.5.5) the store leaves out any vehicle signa
 ![Spotify](docs/screenshots/spotify.png)
 
 Control Spotify Connect and browse your playlists and liked songs on the central display in the **Afterglow** cockpit interface (60 fps full-screen GPU).
+
+**Fork (brandy/mods) additions:** Chinese UI; lossless-first playback — a tapped track is matched on Kugou/Kuwo/Migu, verified as real FLAC, downloaded to cache and played inside the head unit (bypassing wireless CarPlay AAC); without FLAC it falls back to domestic ordinary-quality in-car playback, then to Spotify Connect (Premium). Word-by-word lyrics chain Qishui → QQ → NetEase → Kugou, and a 15-band EQ preset applied through the `mgu-equalizer-dsp` service (CarPlay/Connect path; install the Equalizer DSP from the mgu-apps source). Lossless tracks use roughly 30 MB of phone-hotspot data each.
 
 - **Playlists & Liked Songs:** Cover-art playlist cards, editorial headers with one-tap **Play** and **Shuffle**, two-line track rows with album art, a two-column **Liked Songs** grid, and an ambient-tinted mini player dock.
 - **Now Playing:** Blurred cover-art backdrop, seek bar, shuffle, repeat, like, and a 3D depth **Up Next** cover queue. Playback control needs Spotify Premium.

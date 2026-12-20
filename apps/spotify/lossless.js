@@ -114,15 +114,15 @@ class LosslessEngine {
                     ', trying domestic lossy');
                 hit = await this.fetch(track, gen, true);
             }
-            if (gen !== this._gen) return false;
+            if (gen !== this._gen) return 'superseded';
             const kind = hit.kind || 'flac';
             this.status = (kind === 'flac' ? 'FLAC 无损 · ' : '有损 · ') + (hit.source || '');
             await this.player.play(path.join(this.cacheDir, hit.file),
                 hit.duration || Math.round((track.durationMs || 0) / 1000));
-            return gen === this._gen ? kind : false;
+            return gen === this._gen ? kind : 'superseded';
         } catch (e) {
             if (gen === this._gen) this.log.info('[lossless] ' + track.title + ': ' + (e.message || e));
-            if (gen !== this._gen) return false;
+            if (gen !== this._gen) return 'superseded';
             this.status = '';
             return false;
         } finally {

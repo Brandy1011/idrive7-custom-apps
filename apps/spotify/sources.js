@@ -115,7 +115,19 @@ class Kugou {
                 }), dfid: '' };
             this.saveId();
         }
-        this.mid = BigInt('0x' + md5hex(this.id.guid)).toString();
+        this.mid = (function (hex) { // hex -> decimal string, no BigInt (car Node 8)
+            let dec = '0';
+            for (const ch of hex) {
+                let carry = parseInt(ch, 16), out = '';
+                for (let i = dec.length - 1; i >= 0; i--) {
+                    const v = (dec.charCodeAt(i) - 48) * 16 + carry;
+                    out = String(v % 10) + out; carry = Math.floor(v / 10);
+                }
+                while (carry) { out = String(carry % 10) + out; carry = Math.floor(carry / 10); }
+                dec = out.replace(/^0+(?=\d)/, '');
+            }
+            return dec;
+        })(md5hex(this.id.guid));
     }
     saveId() { try { fs.writeFileSync(this.idFile, JSON.stringify(this.id)); } catch (_) {} }
     headers(dfid, time, extra) {
@@ -141,7 +153,7 @@ class Kugou {
             return { source: '酷狗', title: str(o.songname), artist: str(o.singername),
                 duration: num(o.duration), hash: str(o.hash).toLowerCase(),
                 hash320: str(o['320hash']).toLowerCase(), size: num(o.filesize),
-                sqhash: str(o.sqhash), sqsize: num(o.sqfilesize), pay: num(o.pay_type_sq),
+                sqhash: str(o.sqhash).toLowerCase(), sqsize: num(o.sqfilesize), pay: num(o.pay_type_sq),
                 albumId: str(o.album_id) || '0', albumAudioId: str(o.album_audio_id) || '0' };
         }).filter(c => c.title && c.hash &&
                 (lossy ? c.size >= 256000 : (c.sqhash && c.sqsize >= 1000000)))
@@ -184,7 +196,7 @@ class Kugou {
     async links(cand, mode) {
         const dfid = await this.register();
         const time = Math.floor(Date.now() / 1000);
-        const hash = mode === '320' ? cand.hash320 : cand.hash;
+        const hash = mode === '320' ? cand.hash320 : (mode === '128' ? cand.hash : (cand.sqhash || cand.hash));
         const params = { dfid, mid: this.mid, uuid: '-', appid: '3116', clientver: '11440',
             clienttime: String(time), album_id: cand.albumId, area_code: '1',
             hash,

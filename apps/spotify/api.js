@@ -1517,6 +1517,7 @@ class SpotifyClient {
         this.isPlaying = false;
         const lossy = !(this.ctx.settings && this.ctx.settings.get('lossy') === 'off');
         const ok = await this.lossless.play(track, { lossy });
+        if (ok === 'superseded') return; // newer tap owns playback; no Connect double-play
         if (!ok) {
             // no FLAC and no domestic lossy (or superseded): Connect playback
             if (this._losslessQueue && this._losslessQueue.list === list &&
