@@ -1106,7 +1106,7 @@ function decode(jpegData, userOpts = {}) {
     maxMemoryUsageInMB: 512, // Don't decode if memory footprint is more than 512MB
   };
 
-  var opts = {...defaultOpts, ...userOpts};
+  var opts = Object.assign({}, defaultOpts, userOpts);
   var arr = new Uint8Array(jpegData);
   var decoder = new JpegImage();
   decoder.opts = opts;

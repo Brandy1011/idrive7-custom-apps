@@ -356,6 +356,7 @@ class Sources {
                     const done = new Promise((resolve, reject) => {
                         ws.on('finish', resolve); ws.on('error', reject);
                     });
+                    done.catch(() => {}); // awaited below; guard the throw-before-await path
                     const headers = c.source === '咪咕' ? MIGU_HEADERS : {};
                     const r = await this.up.request(link, { headers, streamTo: ws,
                         timeoutMs: 120000, maxBody: 300 * 1024 * 1024,

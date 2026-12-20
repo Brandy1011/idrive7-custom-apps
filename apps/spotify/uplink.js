@@ -117,10 +117,13 @@ class Uplink {
             const chunks = [];
             const finish = (error, value) => { if (!settled) { settled = true; error ? reject(error) : resolve(value); } };
             const req = lib.request({ host: address, port, servername: host, agent: false,
-                method: opts.method || 'GET', path: u.pathname + u.search, headers,
+                method: opts.method || 'GET', path: (u.pathname || '/') + (u.search || ''), headers,
                 rejectUnauthorized: true }, res => {
                 const total = Number(res.headers['content-length']) || 0;
+                const isRedirect = res.headers.location &&
+                    [301, 302, 303, 307, 308].indexOf(res.statusCode) >= 0 && redirects < 5;
                 res.on('data', part => {
+                    if (isRedirect) return; // redirect body must not land in the download file
                     size += part.length;
                     if (opts.maxBody && size > opts.maxBody) { req.destroy(); return finish(fail('TOO_LARGE', '文件太大')); }
                     if (opts.streamTo) { if (!opts.streamTo.write(part)) { res.pause(); opts.streamTo.once('drain', () => res.resume()); } }

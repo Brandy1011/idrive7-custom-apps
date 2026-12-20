@@ -43,6 +43,7 @@ class Player {
         this.onEnded = null;      // callback when the track finishes by itself
         this.watchTimer = null;
         this.uncertain = false;
+        this._playGen = 0;
     }
     call(p, m, a) { return this.signals.call(p, m, a || {}, T); }
     async proxies() {
@@ -116,7 +117,9 @@ class Player {
      */
     async play(file, durationSec) {
         if (this.uncertain) throw new Error('音频通道此前未确认，请重启应用');
-        await this.stop(false);
+        const gen = ++this._playGen;
+        await this.stop(false, true);
+        if (gen !== this._playGen) return false;
         await this.proxies();
         await this.ensureIds();
         const staged = this.stage(file);
@@ -139,12 +142,13 @@ class Player {
             if (!playerOk(played)) {
                 const why = played && (played.EntError || played.error) || '未知';
                 if (late) { this.log.warn('[lossless] playFile refused (' + why + '), retrying connect-first'); continue; }
-                await this.stop(false);
+                await this.stop(false, true);
                 throw new Error('宝马播放器拒绝了文件（' + why + '）');
             }
             if (late) {
                 try { await this.link(); } catch (e) { this.log.warn('[lossless] link: ' + e.message); }
             }
+            if (gen !== this._playGen) return false;
             this.current.startedAt = Date.now();
             let last = null;
             for (let t = 0; t < 3000 && !this.playerError && !proof; t += 500) {
@@ -160,9 +164,10 @@ class Player {
         if (this.playerError) {
             const why = typeof this.playerError === 'object' ?
                 JSON.stringify(this.playerError).slice(0, 120) : String(this.playerError);
-            await this.stop(false);
+            await this.stop(false, true);
             throw new Error('宝马播放器报错：' + why);
         }
+        if (gen !== this._playGen) return false;
         if (!proof) this.log.warn('[lossless] player clock not seen moving; leaving it playing');
         this.watch();
         return proof;
@@ -202,7 +207,8 @@ class Player {
         this.current.pausedAt = 0;
     }
     /** Stop playback; disconnect only our own connection. keepLink for track changes. */
-    async stop(disconnect) {
+    async stop(disconnect, keepGen) {
+        if (!keepGen) this._playGen++;
         clearInterval(this.watchTimer); this.watchTimer = null;
         const had = !!this.current;
         this.unstage();

@@ -211,12 +211,12 @@ class SpotifyClient {
         if (this.isDemoMode) this.activeDevice = DEMO_DEVICE_NAME;
         this.trackIndex = 0;
         // Lossless-first (brandy/mods): true FLAC in the car, Connect fallback.
-        this.lossless = (LosslessEngine && ctx.dataDir && ctx.signals) ? new LosslessEngine(ctx) : null;
+        try { this.lossless = (LosslessEngine && ctx.dataDir && ctx.signals) ? new LosslessEngine(ctx) : null; } catch (_) { this.lossless = null; }
         this.losslessMode = false;      // the car player, not Connect, is sounding
         this.carQuality = null;         // 'flac' | 'lossy' while losslessMode
         this._losslessQueue = null;     // { list, index, playlist } for auto-advance
         if (this.lossless) this.lossless.onEnded = () => this._losslessAdvance();
-        this.lyrics = (LyricsChain && ctx.dataDir) ? new LyricsChain(ctx) : null;
+        try { this.lyrics = (LyricsChain && ctx.dataDir) ? new LyricsChain(ctx) : null; } catch (_) { this.lyrics = null; }
         this.eqStatus = '';
         if (eqPreset && !(ctx.settings && ctx.settings.get('eq') === 'off'))
             eqPreset.applyPreset(this.log).then((t) => { this.eqStatus = t; }).catch(() => {});
@@ -773,7 +773,7 @@ class SpotifyClient {
     }
 
     async pollPlayer() {
-        if (!this.token || this.losslessMode) return;
+        if (!this.token || this.losslessMode || this._losslessBusy) return;
         const startedAt = Date.now();
         let data;
         try {
@@ -1516,7 +1516,10 @@ class SpotifyClient {
         this.lastTickTime = Date.now();
         this.isPlaying = false;
         const lossy = !(this.ctx.settings && this.ctx.settings.get('lossy') === 'off');
-        const ok = await this.lossless.play(track, { lossy });
+        this._losslessBusy = true;
+        let ok;
+        try { ok = await this.lossless.play(track, { lossy }); }
+        finally { this._losslessBusy = false; }
         if (ok === 'superseded') return; // newer tap owns playback; no Connect double-play
         if (!ok) {
             // no FLAC and no domestic lossy (or superseded): Connect playback
