@@ -1,8 +1,8 @@
 {
   "id": "spotify",
   "title": "Spotify",
-  "description": "Spotify 真歌单，点歌先找酷狗/酷我/咪咕真 FLAC 车机内无损播放，没有走国内普通音质车机播，再没有走 Connect 兜底（需 Premium）。歌名歌手歌词走车机系统字库原生文本（歌词汽水/QQ/网易云/酷狗，苹果兜底，无逐字高亮），播放背景流体/动态封面/可视化/黑屏，15段EQ预设经 DSP 服务作用于 CarPlay 兜底。连手机热点，无损一首约30MB流量。",
-  "version": "2.0.11",
+  "description": "Spotify 真歌单，全部文字走车机系统字库原生文本（歌单/歌曲/喜欢/队列/连接/歌词都不再画进图片，生僻字不缺）。点歌先找酷狗/酷我/咪咕真 FLAC 车机内无损播放，没有走国内普通音质车机播，再没有走 Connect 兜底（需 Premium）。歌词汽水/QQ/网易云/酷狗，苹果兜底，逐行显示。封面页保留流体/动态封面/可视化/黑屏背景（只有图和图标，无文字），15段EQ预设经 DSP 服务作用于 CarPlay 兜底。连手机热点，无损一首约30MB流量。",
+  "version": "2.0.12",
   "vendor": "custom",
   "loggingId": "OASP",
   "iconGlyph": "music",
@@ -18,20 +18,200 @@
   "screens": [
     {
       "name": "MAIN",
-      "kind": "canvas",
+      "kind": "menu",
       "title": "Spotify",
-      "buttons": [
+      "items": [
         [
-          "BTN_PAGE",
-          "下一页"
+          "header",
+          "HOME_HEAD",
+          "正在播放"
         ],
         [
+          "text",
+          "HOME_TITLE",
+          ""
+        ],
+        [
+          "text",
+          "HOME_ARTIST",
+          ""
+        ],
+        [
+          "text",
+          "HOME_STATUS",
+          ""
+        ],
+        [
+          "button",
+          "HOME_PLAYLISTS",
+          "歌单"
+        ],
+        [
+          "button",
+          "HOME_LIKED",
+          "喜欢的歌曲"
+        ],
+        [
+          "button",
+          "HOME_NOW",
+          "正在播放与歌词"
+        ],
+        [
+          "button",
+          "HOME_COVER",
+          "封面"
+        ],
+        [
+          "button",
+          "HOME_QUEUE",
+          "接下来"
+        ],
+        [
+          "button",
+          "HOME_CONNECT",
+          "连接与设备"
+        ],
+        [
+          "button",
           "BTN_SETTINGS",
           "设置"
         ],
         [
-          "BTN_NOW",
-          "歌词"
+          "button",
+          "HOME_PREV",
+          "上一曲"
+        ],
+        [
+          "button",
+          "HOME_PLAY",
+          "播放"
+        ],
+        [
+          "button",
+          "HOME_NEXT",
+          "下一曲"
+        ],
+        [
+          "button",
+          "HOME_SHUFFLE",
+          "随机播放：关"
+        ],
+        [
+          "button",
+          "HOME_REPEAT",
+          "循环：关"
+        ],
+        [
+          "button",
+          "HOME_LIKE",
+          "喜欢"
+        ]
+      ]
+    },
+    {
+      "name": "LIST",
+      "kind": "menu",
+      "title": "歌单",
+      "items": [
+        [
+          "header",
+          "LIST_HEAD",
+          "歌单"
+        ],
+        [
+          "text",
+          "LIST_SUB",
+          ""
+        ],
+        [
+          "text",
+          "LIST_STATUS",
+          ""
+        ],
+        [
+          "button",
+          "LIST_PLAY",
+          "播放"
+        ],
+        [
+          "button",
+          "LIST_SHUFFLE",
+          "随机播放"
+        ],
+        [
+          "tworow",
+          "LIST_0",
+          ""
+        ],
+        [
+          "tworow",
+          "LIST_1",
+          ""
+        ],
+        [
+          "tworow",
+          "LIST_2",
+          ""
+        ],
+        [
+          "tworow",
+          "LIST_3",
+          ""
+        ],
+        [
+          "tworow",
+          "LIST_4",
+          ""
+        ],
+        [
+          "tworow",
+          "LIST_5",
+          ""
+        ],
+        [
+          "tworow",
+          "LIST_6",
+          ""
+        ],
+        [
+          "tworow",
+          "LIST_7",
+          ""
+        ],
+        [
+          "tworow",
+          "LIST_8",
+          ""
+        ],
+        [
+          "tworow",
+          "LIST_9",
+          ""
+        ],
+        [
+          "button",
+          "LIST_PREV_PAGE",
+          "上一页"
+        ],
+        [
+          "button",
+          "LIST_NEXT_PAGE",
+          "下一页"
+        ],
+        [
+          "button",
+          "LIST_REFRESH",
+          "刷新"
+        ],
+        [
+          "button",
+          "LIST_NOW",
+          "正在播放"
+        ],
+        [
+          "button",
+          "LIST_BACK",
+          "返回"
         ]
       ]
     },
@@ -58,6 +238,21 @@
         [
           "text",
           "NP_QUALITY",
+          ""
+        ],
+        [
+          "text",
+          "NP_PROGRESS",
+          ""
+        ],
+        [
+          "text",
+          "NP_DEVICE",
+          ""
+        ],
+        [
+          "text",
+          "NP_STATUS",
           ""
         ],
         [
@@ -88,7 +283,7 @@
         [
           "button",
           "NP_PLAY",
-          "播放 / 暂停"
+          "播放"
         ],
         [
           "button",
@@ -97,8 +292,150 @@
         ],
         [
           "button",
+          "NP_SHUFFLE",
+          "随机播放：关"
+        ],
+        [
+          "button",
+          "NP_REPEAT",
+          "循环：关"
+        ],
+        [
+          "button",
+          "NP_LIKE",
+          "喜欢"
+        ],
+        [
+          "button",
+          "NP_QUEUE",
+          "接下来"
+        ],
+        [
+          "button",
+          "NP_COVER",
+          "封面"
+        ],
+        [
+          "button",
           "NP_BACK",
-          "返回封面"
+          "返回"
+        ]
+      ]
+    },
+    {
+      "name": "CONNECT",
+      "kind": "menu",
+      "title": "连接与设备",
+      "items": [
+        [
+          "header",
+          "CON_HEAD",
+          "连接与设备"
+        ],
+        [
+          "text",
+          "CON_ACCOUNT",
+          ""
+        ],
+        [
+          "text",
+          "CON_PLAN",
+          ""
+        ],
+        [
+          "text",
+          "CON_STATUS",
+          ""
+        ],
+        [
+          "graphic",
+          "CON_QR",
+          ""
+        ],
+        [
+          "text",
+          "CON_CODE",
+          ""
+        ],
+        [
+          "text",
+          "CON_URL",
+          ""
+        ],
+        [
+          "button",
+          "CON_QRBTN",
+          "显示手机二维码"
+        ],
+        [
+          "tworow",
+          "CON_DEV0",
+          ""
+        ],
+        [
+          "tworow",
+          "CON_DEV1",
+          ""
+        ],
+        [
+          "tworow",
+          "CON_DEV2",
+          ""
+        ],
+        [
+          "tworow",
+          "CON_DEV3",
+          ""
+        ],
+        [
+          "tworow",
+          "CON_DEV4",
+          ""
+        ],
+        [
+          "tworow",
+          "CON_DEV5",
+          ""
+        ],
+        [
+          "button",
+          "CON_REFRESH",
+          "刷新设备"
+        ],
+        [
+          "button",
+          "CON_NET",
+          "重试网络"
+        ],
+        [
+          "button",
+          "CON_DEMO",
+          "用演示模式"
+        ],
+        [
+          "button",
+          "CON_BACK",
+          "返回"
+        ]
+      ]
+    },
+    {
+      "name": "COVER",
+      "kind": "canvas",
+      "title": "封面",
+      "graphic": "COVER_GFX",
+      "buttons": [
+        [
+          "BTN_COVER_BACK",
+          "返回"
+        ],
+        [
+          "BTN_COVER_NOW",
+          "歌词"
+        ],
+        [
+          "BTN_COVER_LIST",
+          "歌单"
         ]
       ]
     }
