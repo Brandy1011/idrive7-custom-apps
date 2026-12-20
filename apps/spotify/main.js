@@ -506,7 +506,7 @@ mgu.run({
             const tSize = Math.min(sz(cv, 15), 22), mSize = Math.min(sz(cv, 12), 18);
             if (curTrk) {
                 cv.text(fitText(cv, curTrk.title, textW, tSize, { font: 'bold' }), textX, cy - 4, tSize, t.text, { font: 'bold' });
-                cv.text(fitText(cv, curTrk.artist + (spotify.losslessMode ? '  ·  FLAC 无损' : (spotify.lossless && spotify.lossless.status ? '  ·  ' + spotify.lossless.status : (curTrk.album ? '  ·  ' + curTrk.album : ''))), textW, mSize), textX, cy + mSize + 4, mSize, spotify.losslessMode ? '#1db954' : t.dim);
+                cv.text(fitText(cv, curTrk.artist + (spotify.losslessMode ? (spotify.carQuality === 'lossy' ? '  ·  有损' : '  ·  FLAC 无损') : (spotify.lossless && spotify.lossless.status ? '  ·  ' + spotify.lossless.status : (curTrk.album ? '  ·  ' + curTrk.album : ''))), textW, mSize), textX, cy + mSize + 4, mSize, spotify.losslessMode ? '#1db954' : t.dim);
                 cv.text(timeText, timeR, cy + timeSize * 0.36, timeSize, t.dim, { align: 'right', font: 'num' });
             } else {
                 cv.text('没有在播放', textX, cy - 4, tSize, t.dim, { font: 'bold' });

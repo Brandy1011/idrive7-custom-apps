@@ -6,7 +6,9 @@
  * true FLAC (byte-verified in sources.js), downloaded to the cache and
  * played inside the head unit through BMW's MediaPlayer (player.js) -
  * no wireless CarPlay AAC re-encode in the path. When no true FLAC is
- * found the caller falls back to the original Spotify Connect playback.
+ * found, ordinary quality from the same domestic sources plays in the
+ * car next; only when that fails too does the caller fall back to the
+ * original Spotify Connect playback (which needs Premium).
  * Ported from online_lossless 0.1.104 (same sources/player/uplink).
  */
 const fs = require('fs');
@@ -41,16 +43,19 @@ class LosslessEngine {
 
     key(track) { return matchKey(track.title) + '|' + matchKey(track.artist); }
 
-    cacheFind(track) {
-        const hit = this.index.find((e) => e.key === this.key(track));
+    cacheFind(track, kind) {
+        const hit = this.index.find((e) => e.key === this.key(track) &&
+            (e.kind || 'flac') === (kind || 'flac'));
         if (hit && fs.existsSync(path.join(this.cacheDir, hit.file))) return hit;
         return null;
     }
 
     cacheAdd(track, file, info, duration) {
-        this.index = this.index.filter((e) => e.key !== this.key(track));
+        const kind = info.kind || 'flac';
+        this.index = this.index.filter((e) => !(e.key === this.key(track) &&
+            (e.kind || 'flac') === kind));
         this.index.push({ key: this.key(track), title: track.title, artist: track.artist,
-            duration, file: path.basename(file), bytes: info.bytes,
+            duration, file: path.basename(file), bytes: info.bytes, kind,
             source: info.source, bits: info.bits, rate: info.rate, at: Date.now() });
         let total = this.index.reduce((n, e) => n + (e.bytes || 0), 0);
         this.index.sort((a, b) => a.at - b.at);
@@ -64,45 +69,57 @@ class LosslessEngine {
     }
 
     /** Spotify track -> true-FLAC candidate (strict title+artist+duration), or null. */
-    async resolve(track) {
+    async resolve(track, lossy) {
         const duration = Math.round((track.durationMs || 0) / 1000);
-        const found = await this.sources.search(track.title + ' ' + track.artist);
+        const found = await this.sources.search(track.title + ' ' + track.artist, lossy);
         return found.find((c) => fits(c, track.title, track.artist, duration)) || null;
     }
 
-    /** Download (or reuse cache) and return the cache entry. Throws when no true FLAC. */
-    async fetch(track, gen) {
-        const hit = this.cacheFind(track);
+    /** Download (or reuse cache) and return the cache entry. Throws when not found. */
+    async fetch(track, gen, lossy) {
+        const kind = lossy ? 'lossy' : 'flac';
+        const hit = this.cacheFind(track, kind);
         if (hit) return hit;
-        this.status = '正在找无损…';
-        const cand = await this.resolve(track);
-        if (!cand) throw new Error('没有无损');
+        this.status = lossy ? '正在找有损…' : '正在找无损…';
+        const cand = await this.resolve(track, lossy);
+        if (!cand) throw new Error(lossy ? '没有有损音源' : '没有无损');
         if (gen !== undefined && gen !== this._gen) throw new Error('已取消');
         const file = path.join(this.cacheDir,
-            crypto.createHash('md5').update(this.key(track)).digest('hex') + '.flac');
+            crypto.createHash('md5').update(this.key(track) + '|' + kind).digest('hex') +
+            (lossy ? '.mp3' : '.flac'));
         const info = await this.sources.download(cand, file, (source, got, total) => {
-            this.status = '下载无损 ' + source + ' ' +
+            this.status = (lossy ? '下载 ' : '下载无损 ') + source + ' ' +
                 (total ? Math.floor(got * 100 / total) + '%' : Math.round(got / 1048576) + 'MB');
-        });
+        }, lossy);
         this.cacheAdd(track, file, info, cand.duration);
-        return this.cacheFind(track);
+        return this.cacheFind(track, kind);
     }
 
     /**
-     * Try lossless playback of a Spotify track.
-     * Resolves true when the FLAC is playing in the car, false when there is
-     * no true FLAC (caller falls back to Connect). A newer tap supersedes.
+     * Try in-car playback of a Spotify track: true FLAC first, then
+     * ordinary quality from the domestic sources (opts.lossy !== false).
+     * Resolves 'flac' / 'lossy' when playing in the car, false when neither
+     * works (caller falls back to Connect). A newer tap supersedes.
      */
-    async play(track) {
+    async play(track, opts) {
         const gen = ++this._gen;
         this.busy = true;
         try {
-            const hit = await this.fetch(track, gen);
+            let hit;
+            try {
+                hit = await this.fetch(track, gen, false);
+            } catch (e) {
+                if (gen !== this._gen || (opts && opts.lossy === false)) throw e;
+                this.log.info('[lossless] ' + track.title + ': ' + (e.message || e) +
+                    ', trying domestic lossy');
+                hit = await this.fetch(track, gen, true);
+            }
             if (gen !== this._gen) return false;
-            this.status = 'FLAC 无损 · ' + (hit.source || '');
+            const kind = hit.kind || 'flac';
+            this.status = (kind === 'flac' ? 'FLAC 无损 · ' : '有损 · ') + (hit.source || '');
             await this.player.play(path.join(this.cacheDir, hit.file),
                 hit.duration || Math.round((track.durationMs || 0) / 1000));
-            return gen === this._gen;
+            return gen === this._gen ? kind : false;
         } catch (e) {
             if (gen === this._gen) this.log.info('[lossless] ' + track.title + ': ' + (e.message || e));
             if (gen !== this._gen) return false;

@@ -213,6 +213,7 @@ class SpotifyClient {
         // Lossless-first (brandy/mods): true FLAC in the car, Connect fallback.
         this.lossless = (LosslessEngine && ctx.dataDir && ctx.signals) ? new LosslessEngine(ctx) : null;
         this.losslessMode = false;      // the car player, not Connect, is sounding
+        this.carQuality = null;         // 'flac' | 'lossy' while losslessMode
         this._losslessQueue = null;     // { list, index, playlist } for auto-advance
         if (this.lossless) this.lossless.onEnded = () => this._losslessAdvance();
         this.lyrics = (LyricsChain && ctx.dataDir) ? new LyricsChain(ctx) : null;
@@ -1514,21 +1515,24 @@ class SpotifyClient {
         this.progressMs = 0;
         this.lastTickTime = Date.now();
         this.isPlaying = false;
-        const ok = await this.lossless.play(track);
+        const lossy = !(this.ctx.settings && this.ctx.settings.get('lossy') === 'off');
+        const ok = await this.lossless.play(track, { lossy });
         if (!ok) {
-            // no true FLAC (or superseded): original Connect playback
+            // no FLAC and no domestic lossy (or superseded): Connect playback
             if (this._losslessQueue && this._losslessQueue.list === list &&
                 this._losslessQueue.index === index) this._losslessQueue = null;
             this.losslessMode = false;
+            this.carQuality = null;
             return connect();
         }
         this.losslessMode = true;
+        this.carQuality = ok === 'lossy' ? 'lossy' : 'flac';
         this.isPlaying = true;
         this.progressMs = 0;
         this.lastTickTime = Date.now();
         // silence Connect so the phone does not sound over the car player
         if (this.token) this._request('PUT', '/v1/me/player/pause').catch(() => {});
-        this.notify('FLAC 无损播放');
+        this.notify(this.carQuality === 'lossy' ? '有损播放' : 'FLAC 无损播放');
         const next = list[index + 1];
         if (next) this.lossless.prefetch(next).catch(() => {});
     }
@@ -1539,6 +1543,7 @@ class SpotifyClient {
         const next = q.index + 1;
         if (next >= q.list.length) {
             this.losslessMode = false;
+            this.carQuality = null;
             this.isPlaying = false;
             this._losslessQueue = null;
             return;
@@ -1551,6 +1556,7 @@ class SpotifyClient {
     async _stopLossless() {
         if (!this.lossless) return;
         this.losslessMode = false;
+        this.carQuality = null;
         this._losslessQueue = null;
         await this.lossless.stop();
     }

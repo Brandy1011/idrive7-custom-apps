@@ -84,11 +84,11 @@ class Player {
         this.owner = { id: reply.mainConnectionID, source: ids.source, sink: ids.sink };
         this.foreign = null;
     }
-    /** Copy the cached FLAC where the media engine (another user) can read it. */
+    /** Copy the cached file where the media engine (another user) can read it. */
     stage(file) {
         const dir = fs.mkdtempSync(path.join(this.tmp, 'online-lossless-'));
         fs.chmodSync(dir, 0o755);
-        const target = path.join(dir, 'track.flac');
+        const target = path.join(dir, 'track' + (path.extname(file) || '.flac'));
         fs.copyFileSync(file, target);
         fs.chmodSync(target, 0o644);
         return { dir, target };
@@ -111,7 +111,7 @@ class Player {
         } catch (_) { return null; }
     }
     /**
-     * Play a cached FLAC file. Resolves once the player clock is seen moving
+     * Play a cached audio file (FLAC or MP3). Resolves once the player clock is seen moving
      * (or after a grace period without error); rejects with a Chinese reason.
      */
     async play(file, durationSec) {
