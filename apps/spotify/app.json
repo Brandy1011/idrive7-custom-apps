@@ -2,7 +2,7 @@
   "id": "spotify",
   "title": "Spotify",
   "description": "Spotify 真歌单，点歌先找酷狗/酷我/咪咕真 FLAC 车机内无损播放，没有走国内普通音质车机播，再没有走 Connect 兜底（需 Premium）。歌词汽水/QQ/网易云/酷狗逐字，苹果歌词兜底，播放背景流体/动态封面/可视化/黑屏，15段EQ预设经 DSP 服务作用于 CarPlay 兜底。连手机热点，无损一首约30MB流量。",
-  "version": "2.0.7",
+  "version": "2.0.8",
   "vendor": "custom",
   "loggingId": "OASP",
   "iconGlyph": "music",

@@ -130,10 +130,17 @@ class Uplink {
                     else chunks.push(part);
                     if (opts.onProgress) { try { opts.onProgress(size, total); } catch (_) {} }
                 });
-                res.on('end', () => finish(null, { status: res.statusCode, headers: res.headers,
-                    body: opts.streamTo ? null : Buffer.concat(chunks), bytes: size }));
+                res.on('end', () => {
+                    // A body shorter than Content-Length is a truncated file,
+                    // not a song: reject instead of caching half a FLAC.
+                    if (!isRedirect && total > 0 && size < total)
+                        return finish(fail('TRUNCATED', '下载不完整'));
+                    finish(null, { status: res.statusCode, headers: res.headers,
+                        body: opts.streamTo ? null : Buffer.concat(chunks), bytes: size });
+                });
                 res.on('error', e => finish(e));
             });
+            if (opts.streamTo) opts.streamTo.once('error', e => { req.destroy(); finish(e); });
             req.setTimeout(opts.timeoutMs || 25000, () => { req.destroy(); finish(fail('TIMEOUT', '请求超时')); });
             req.on('error', e => { this.cache.delete(host); finish(e); });
             if (body) req.write(body);
@@ -152,6 +159,7 @@ class Uplink {
     /** JSON API call; returns parsed JSON or null (sources answer odd shapes). */
     async json(url, opts) {
         const r = await this.request(url, Object.assign({ maxBody: 2 * 1024 * 1024 }, opts || {}));
+        if (r.status < 200 || r.status >= 300) throw fail('HTTP', 'HTTP ' + r.status);
         try { return JSON.parse(r.body.toString('utf8')); } catch (_) { return null; }
     }
 }

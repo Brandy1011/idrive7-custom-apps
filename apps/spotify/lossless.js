@@ -51,8 +51,11 @@ class LosslessEngine {
     key(track) { return matchKey(track.title) + '|' + matchKey(track.artist); }
 
     cacheFind(track, kind) {
+        const want = Math.round((track.durationMs || 0) / 1000);
         const hit = this.index.find((e) => e.key === this.key(track) &&
-            (e.kind || 'flac') === (kind || 'flac'));
+            (e.kind || 'flac') === (kind || 'flac') &&
+            // same title+artist can be a different version: duration must agree
+            !(want > 0 && e.duration > 0 && Math.abs(e.duration - want) > 8));
         if (hit && fs.existsSync(path.join(this.cacheDir, hit.file))) return hit;
         return null;
     }
@@ -63,7 +66,7 @@ class LosslessEngine {
             (e.kind || 'flac') === kind));
         this.index.push({ key: this.key(track), title: track.title, artist: track.artist,
             duration, file: path.basename(file), bytes: info.bytes, kind,
-            source: info.source, bits: info.bits, rate: info.rate, at: Date.now() });
+            source: info.source, bits: info.bits, rate: info.rate, seconds: info.seconds || 0, at: Date.now() });
         let total = this.index.reduce((n, e) => n + (e.bytes || 0), 0);
         this.index.sort((a, b) => a.at - b.at);
         while (total > CACHE_CAP && this.index.length > 1) {
@@ -72,42 +75,62 @@ class LosslessEngine {
             try { fs.unlinkSync(path.join(this.cacheDir, victim.file)); } catch (_) {}
             this.index.shift();
         }
-        try { fs.writeFileSync(this.indexFile, JSON.stringify(this.index)); } catch (_) {}
+        try { // atomic: a crash mid-write must not corrupt the whole index
+            fs.writeFileSync(this.indexFile + '.tmp', JSON.stringify(this.index));
+            fs.renameSync(this.indexFile + '.tmp', this.indexFile);
+        } catch (_) {}
     }
 
-    /** Spotify track -> true-FLAC candidate (strict title+artist+duration), or null. */
+    /** All strict title+artist+duration candidates, best first. */
     async resolve(track, lossy) {
         const duration = Math.round((track.durationMs || 0) / 1000);
         const found = await this.sources.search(track.title + ' ' + track.artist, lossy);
-        return found.find((c) => fits(c, track.title, track.artist, duration)) || null;
+        return found.filter((c) => fits(c, track.title, track.artist, duration));
     }
 
     /** Download (or reuse cache) and return the cache entry. Throws when not found. */
-    async fetch(track, gen, lossy) {
+    async fetch(track, gen, lossy, quiet) {
         const kind = lossy ? 'lossy' : 'flac';
         const flightKey = this.key(track) + '|' + kind;
-        if (this._fetching[flightKey]) return this._fetching[flightKey];
-        const run = this._fetch(track, gen, lossy, kind);
-        this._fetching[flightKey] = run;
-        try { return await run; } finally { delete this._fetching[flightKey]; }
+        const existing = this._fetching[flightKey];
+        if (existing) {
+            // Re-tapping the same track joins the flight: it must adopt the
+            // newest generation, not die as "cancelled" for the new tap too.
+            if (gen !== undefined) existing.gen = gen;
+            if (!quiet) existing.quiet = false;
+            return existing.promise;
+        }
+        const flight = { gen, quiet: !!quiet, promise: null };
+        flight.promise = this._fetch(track, flight, lossy, kind);
+        this._fetching[flightKey] = flight;
+        try { return await flight.promise; } finally { delete this._fetching[flightKey]; }
     }
 
-    async _fetch(track, gen, lossy, kind) {
+    async _fetch(track, flight, lossy, kind) {
         const hit = this.cacheFind(track, kind);
         if (hit) return hit;
-        this.status = lossy ? '正在找有损…' : '正在找无损…';
-        const cand = await this.resolve(track, lossy);
-        if (!cand) throw new Error(lossy ? '没有有损音源' : '没有无损');
-        if (gen !== undefined && gen !== this._gen) throw new Error('已取消');
+        if (!flight.quiet) this.status = lossy ? '正在找有损…' : '正在找无损…';
+        const cands = await this.resolve(track, lossy);
+        if (!cands.length) throw new Error(lossy ? '没有有损音源' : '没有无损');
+        if (flight.gen !== undefined && flight.gen !== this._gen) throw new Error('已取消');
         const file = path.join(this.cacheDir,
             crypto.createHash('md5').update(this.key(track) + '|' + kind).digest('hex') +
             (lossy ? '.mp3' : '.flac'));
-        const info = await this.sources.download(cand, file, (source, got, total) => {
-            this.status = (lossy ? '下载 ' : '下载无损 ') + source + ' ' +
-                (total ? Math.floor(got * 100 / total) + '%' : Math.round(got / 1048576) + 'MB');
-        }, lossy);
-        this.cacheAdd(track, file, info, cand.duration);
-        return this.cacheFind(track, kind);
+        // Try every fitting candidate: the first source may be VIP-only while
+        // the same song is free on another (dedup only merges near-identical
+        // durations, so "also" alone does not cover this).
+        let lastError = null;
+        for (const cand of cands) {
+            try {
+                const info = await this.sources.download(cand, file, (source, got, total) => {
+                    if (!flight.quiet) this.status = (lossy ? '下载 ' : '下载无损 ') + source + ' ' +
+                        (total ? Math.floor(got * 100 / total) + '%' : Math.round(got / 1048576) + 'MB');
+                }, lossy);
+                this.cacheAdd(track, file, info, cand.duration);
+                return this.cacheFind(track, kind);
+            } catch (e) { lastError = e; }
+        }
+        throw lastError || new Error(lossy ? '没有有损音源' : '没有无损');
     }
 
     /**
@@ -133,7 +156,7 @@ class LosslessEngine {
             const kind = hit.kind || 'flac';
             this.status = (kind === 'flac' ? 'FLAC 无损 · ' : '有损 · ') + (hit.source || '');
             await this.player.play(path.join(this.cacheDir, hit.file),
-                hit.duration || Math.round((track.durationMs || 0) / 1000));
+                hit.seconds || hit.duration || Math.round((track.durationMs || 0) / 1000));
             return gen === this._gen ? kind : 'superseded';
         } catch (e) {
             if (gen === this._gen) this.log.info('[lossless] ' + track.title + ': ' + (e.message || e));
@@ -149,7 +172,7 @@ class LosslessEngine {
     async prefetch(track) {
         if (!track || this._prefetching || this.cacheFind(track)) return;
         this._prefetching = true;
-        try { await this.fetch(track); } catch (_) {} finally { this._prefetching = false; }
+        try { await this.fetch(track, undefined, false, true); } catch (_) {} finally { this._prefetching = false; }
     }
 
     get playing() { return this.player.playing; }

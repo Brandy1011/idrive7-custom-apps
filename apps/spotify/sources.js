@@ -193,7 +193,7 @@ class Kugou {
         this.id.dfid = dfid; this.saveId();
         return dfid;
     }
-    async links(cand, mode) {
+    async links(cand, mode, retried) {
         const dfid = await this.register();
         const time = Math.floor(Date.now() / 1000);
         const hash = mode === '320' ? cand.hash320 : (mode === '128' ? cand.hash : (cand.sqhash || cand.hash));
@@ -210,7 +210,12 @@ class Kugou {
         const root = obj(await this.up.json('https://gateway.kugou.com/v5/url?' + qs(params),
             { headers: this.headers(dfid, time, { 'x-router': 'trackercdn.kugou.com' }) }));
         const want = !mode || mode === 'flac' ? 'flac' : 'mp3';
-        if (num(root.status) !== 1 || str(root.extName).toLowerCase() !== want) return [];
+        if (num(root.status) !== 1) {
+            // Cached dfid may have been invalidated: re-register once.
+            if (!retried) { this.id.dfid = ''; this.saveId(); return this.links(cand, mode, true); }
+            return [];
+        }
+        if (str(root.extName).toLowerCase() !== want) return [];
         return arr(root.url).map(str).filter(Boolean);
     }
     async linksLossy(cand) {
@@ -367,7 +372,8 @@ class Sources {
                                        : verifyFlacFile(part, c.duration || cand.duration);
                     if (!info) throw new Error(lossy ? '不是完整歌曲' : '不是真无损');
                     fs.renameSync(part, destFile);
-                    return { source: c.source, bits: info.bits, rate: info.rate, bytes: r.bytes,
+                    return { source: c.source, bits: info.bits, rate: info.rate, seconds: info.seconds,
+                        bytes: fs.statSync(destFile).size,
                         kind: lossy ? 'lossy' : 'flac' };
                 } catch (e) {
                     lastError = c.source + '：' + (e.message || e);
