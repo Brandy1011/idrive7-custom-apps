@@ -48,6 +48,8 @@ class LosslessEngine {
         this._sweep();
         this.onEnded = null;     // set by api.js: advance the queue
         this.player.onEnded = (err) => { if (this.onEnded) this.onEnded(err); };
+        this.onRouteLost = null; // set by api.js: another source took the speakers
+        this.player.onRouteLost = () => { if (this.onRouteLost) this.onRouteLost(); };
     }
 
     _sweep() { // orphans from a kill/power cut: .part, tmp, unindexed audio

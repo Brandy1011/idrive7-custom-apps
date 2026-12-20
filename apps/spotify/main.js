@@ -16,6 +16,7 @@ const { CloudPairManager } = require('./cloud_pair');
 const { AlbumArtManager, ART_IMG_ID, ART_GROUND_ID, ART_QUEUE_ID } = require('./art');
 const S = require('./kit/scene');
 const qrcodegen = require('./kit/qrcodegen');
+const { createMfl } = require('./mfl');
 
 const W = 1600, H = 520;
 const LIST_ROWS = 10, DEV_ROWS = 6;
@@ -198,6 +199,23 @@ mgu.run({
             const done = () => { if (busy[key] === mark) delete busy[key]; syncAll(); };
             p.then(done, done);
             syncAll();
+        }
+
+        /* Steering wheel: only while the car player sounds (otherwise the
+           wheel controls CarPlay natively and we must not double-act). */
+        const mfl = createMfl((act) => {
+            if (settings.get('mfl') === 'off' || !spotify.losslessMode) return;
+            log.info('Spotify MFL: ' + act);
+            if (act === 'next') runBusy('transport', () => spotify.nextTrack(), 'next');
+            else if (act === 'prev') runBusy('transport', () => spotify.prevTrack(), 'prev');
+            else runBusy('transport', () => spotify.togglePlay(), 'play');
+        });
+        if (ctx.signals && ctx.signals.watch) {
+            ctx.signals.watch('de.bmw.infotainment.controlelements.SteeringWheelPushButton', '1', {
+                statusRotarySteps: (v) => mfl.steps(v),
+                statusRotaryPress: (v) => mfl.press(v),
+                statusSearchSwitch1: (v) => mfl.skip(v),
+            }, log).catch((e) => log.warn('MFL watch failed: ' + ((e && e.message) || e)));
         }
 
         const playingFrom = (pl) => !!(pl && pl.uri && spotify.contextUri && spotify.contextUri === pl.uri);

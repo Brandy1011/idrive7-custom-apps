@@ -41,13 +41,37 @@ class Player {
         this.current = null;      // { file, tmpFile, startedAt, pausedAt, pausedTotal }
         this.playerError = null;
         this.onEnded = null;      // callback when the track finishes by itself
+        this.onRouteLost = null;  // callback when AudioManager drops our link (another source took over)
+        this._amWatched = false;
+        this._routeCheckAt = 0;
         this.watchTimer = null;
         this.uncertain = false;
         this._playGen = 0;
     }
     call(p, m, a) { return this.signals.call(p, m, a || {}, T); }
+    ourLinkId() { return this.owner ? this.owner.id : this.foreign; }
+    /* AudioManager preemption: if our connection is removed/suspended by
+       another entertainment source (CarPlay, radio, USB...), report it at
+       once instead of waiting for the Connect poll to notice. */
+    watchRoute() {
+        if (this._amWatched || !this.am) return;
+        this._amWatched = true;
+        const lost = (ev) => {
+            const id = ev && (ev.mainConnection !== undefined ? ev.mainConnection
+                : ev.mainConnectionID !== undefined ? ev.mainConnectionID : ev.connectionID);
+            if (id === undefined || id !== this.ourLinkId() || !this.current) return;
+            this.log.info('[lossless] AudioManager route lost (connection ' + id + ')');
+            this.owner = null; this.foreign = null;
+            if (this.onRouteLost) this.onRouteLost();
+        };
+        this.signals.on(this.am, 'removedMainConnection', lost).catch(() => {});
+        this.signals.on(this.am, 'mainConnectionStateChanged', (ev) => {
+            const st = String((ev && ev.connectionState) || '');
+            if (st === 'CS_DISCONNECTED' || st === 'CS_SUSPENDED' || st === 'CS_DISCONNECTING' || st === 4) lost(ev);
+        }).catch(() => {});
+    }
     async proxies() {
-        if (!this.am) this.am = await this.signals.proxy(COMMAND, '1');
+        if (!this.am) { this.am = await this.signals.proxy(COMMAND, '1'); this.watchRoute(); }
         if (!this.player) {
             const p = await this.signals.proxy(PLAYER, INSTANCE);
             try { await this.signals.on(p, 'playbackErrorEvent', e => { this.playerError = e || true; }); } catch (_) {}
@@ -181,6 +205,20 @@ class Player {
                 if (cb) cb(new Error('播放出错'));
                 return;
             }
+            // fallback preemption check if the AM events never arrive
+            if (this.am && this.ourLinkId() && Date.now() - this._routeCheckAt > 3000) {
+                this._routeCheckAt = Date.now();
+                try {
+                    const links = await this.list('getListMainConnections', 'listMainConnections');
+                    if (this.current && !links.some(c => linkId(c) === this.ourLinkId() && live(c))) {
+                        this.log.info('[lossless] AudioManager route gone (poll)');
+                        this.owner = null; this.foreign = null;
+                        if (this.onRouteLost) this.onRouteLost();
+                        return;
+                    }
+                } catch (_) {}
+            }
+            if (!this.current) return;
             const elapsed = this.positionSec();
             if (this.current.durationSec > 0 && elapsed >= this.current.durationSec + 2) {
                 const cb = this.onEnded; await this.stop(false);

@@ -216,6 +216,16 @@ class SpotifyClient {
         this.carQuality = null;         // 'flac' | 'lossy' while losslessMode
         this._losslessQueue = null;     // { list, index, playlist } for auto-advance
         if (this.lossless) this.lossless.onEnded = () => this._losslessAdvance();
+        if (this.lossless) this.lossless.onRouteLost = () => {
+            if (!this.losslessMode) return;
+            this.log.info('Spotify: AudioManager route lost, pausing the car player');
+            this.losslessMode = false;
+            this.carQuality = null;
+            this._losslessQueue = null;
+            this.isPlaying = false;
+            this.lossless.pause().catch(() => {});
+            this.notify('其他音源播放，车机已暂停');
+        };
         try { this.lyrics = (LyricsChain && ctx.dataDir) ? new LyricsChain(ctx) : null; } catch (_) { this.lyrics = null; }
         this.eqStatus = '';
         this._eqApplied = false;
