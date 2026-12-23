@@ -8,6 +8,7 @@
  * MP3, encrypted containers (.kgm/.mflac) and preview clips are rejected.
  */
 const crypto = require('crypto');
+const { createCancelToken } = require('./uplink');
 const fs = require('fs');
 const path = require('path');
 
@@ -64,6 +65,81 @@ function verifyFlacFile(file, duration) {
         const n = fs.readSync(fd, head, 0, 64, 0);
         return verifyFlacHead(head.slice(0, n), st.size, duration);
     } catch (_) { return null; } finally { if (fd !== undefined) try { fs.closeSync(fd); } catch (_) {} }
+}
+
+/* FLAC tail-frame completeness: a chunked transfer with no
+ * Content-Length can end cleanly mid-song, and the head check still
+ * passes (STREAMINFO duration is the full song). A complete FLAC ends
+ * with a frame whose footer CRC-16 covers that whole frame; scan the
+ * tail for a frame-sync + valid header CRC-8 whose CRC-16 matches the
+ * final two bytes. Truncation mid-frame cannot produce that match. */
+const FLAC_CRC8_TABLE = (() => {
+    const t = [];
+    for (let i = 0; i < 256; i++) {
+        let c = i;
+        for (let k = 0; k < 8; k++) c = (c & 0x80) ? ((c << 1) ^ 0x07) : (c << 1);
+        t.push(c & 0xff);
+    }
+    return t;
+})();
+function flacCrc8(buf, start, end) {
+    let c = 0;
+    for (let i = start; i < end; i++) c = FLAC_CRC8_TABLE[c ^ buf[i]];
+    return c;
+}
+function flacCrc16(buf, start, end) {
+    let c = 0;
+    for (let i = start; i < end; i++) {
+        c ^= buf[i] << 8;
+        for (let k = 0; k < 8; k++) c = (c & 0x8000) ? ((c << 1) ^ 0x8005) : (c << 1);
+        c &= 0xffff;
+    }
+    return c;
+}
+function flacFrameHeaderLen(buf, i, end) {
+    // sync(14) reserved(1) blocking(1) blocksize(4) rate(4) channel(4)
+    // bps(3) reserved(1), coded number (UTF-8 style), optional extra
+    // blocksize/rate bytes, header CRC-8. Returns header length or 0.
+    if (i + 6 > end) return 0;
+    if (buf[i] !== 0xff || (buf[i + 1] & 0xfe) !== 0xf8) return 0;
+    const blockCode = buf[i + 2] >> 4, rateCode = buf[i + 2] & 0x0f;
+    if (blockCode === 0 || rateCode === 15) return 0;
+    let p = i + 4;
+    const first = buf[p];
+    if (first < 0x80) p += 1;
+    else {
+        let extra = 0, mask = 0x40;
+        while (first & mask) { extra++; mask >>= 1; if (extra > 6) return 0; }
+        if (!extra) return 0;
+        p += 1 + extra;
+    }
+    if (blockCode === 6) p += 1;
+    else if (blockCode === 7) p += 2;
+    if (rateCode === 12) p += 1;
+    else if (rateCode === 13 || rateCode === 14) p += 2;
+    if (p >= end) return 0;
+    if (flacCrc8(buf, i, p) !== buf[p]) return 0;
+    return p - i + 1;
+}
+function verifyFlacTail(file) {
+    let fd;
+    try {
+        const st = fs.statSync(file);
+        const tailLen = Math.min(st.size, 512 * 1024);
+        if (tailLen < 16) return false;
+        fd = fs.openSync(file, 'r');
+        const tail = Buffer.alloc(tailLen);
+        const n = fs.readSync(fd, tail, 0, tailLen, st.size - tailLen);
+        if (n < 16) return false;
+        const footer = (tail[n - 2] << 8) | tail[n - 1];
+        for (let i = n - 8; i >= 0; i--) {
+            if (tail[i] !== 0xff || (tail[i + 1] & 0xfe) !== 0xf8) continue;
+            if (!flacFrameHeaderLen(tail, i, n - 2)) continue;
+            if (flacCrc16(tail, i, n - 2) === footer) return true;
+        }
+        return false;
+    } catch (_) { return false; }
+    finally { if (fd !== undefined) try { fs.closeSync(fd); } catch (_) {} }
 }
 
 /* ---------------- ordinary-quality (lossy) verification ---------------- */
@@ -161,6 +237,19 @@ class Kugou {
     }
     async register() {
         if (this.id.dfid && this.id.dfid.length > 1) return this.id.dfid;
+        // The endpoint frequently answers status:1 with data:[] (no dfid);
+        // measured live, roughly half the attempts. Retry until it issues one.
+        let lastError = null;
+        for (let attempt = 0; attempt < 10; attempt++) {
+            try {
+                const dfid = await this._registerOnce();
+                if (dfid) { this.id.dfid = dfid; this.saveId(); return dfid; }
+            } catch (e) { lastError = e; }
+            if (attempt < 9) await new Promise(r => setTimeout(r, 250));
+        }
+        throw lastError || new Error('酷狗注册失败');
+    }
+    async _registerOnce() {
         const aesKey = crypto.randomBytes(3).toString('hex'); // 6 hex chars
         const keyHash = md5hex(aesKey);
         const encKey = Buffer.from(keyHash.slice(0, 16), 'ascii');
@@ -179,19 +268,38 @@ class Kugou {
         params.signature = kgSign(params, body);
         const r = await this.up.request('https://userservice.kugou.com/risk/v2/r_register_dev?' + qs(params),
             { method: 'POST', headers: this.headers('-', time), body, maxBody: 1024 * 1024 });
-        let text = r.body.toString('utf8');
+        // The register endpoint answers with RAW AES ciphertext bytes
+        // (application/octet-stream, 48/80 bytes), not base64 text.
+        // Decoding it as utf8 then base64 corrupts the bytes and the
+        // decipher dies with "data not multiple of block length"
+        // (car: error:0606508A:digital envelope routines...).
+        const raw = Buffer.isBuffer(r.body) ? r.body : Buffer.from(String(r.body || ''), 'utf8');
+        let text = raw.toString('utf8').replace(/^\s+/, '');
         if (text[0] !== '{') {
-            const decipher = crypto.createDecipheriv('aes-128-cbc', encKey, encIv);
-            decipher.setAutoPadding(false);
-            let plain = Buffer.concat([decipher.update(Buffer.from(text, 'base64')), decipher.final()]);
-            const pad = plain[plain.length - 1];
-            if (pad > 0 && pad <= 16) plain = plain.slice(0, plain.length - pad);
-            text = plain.toString('utf8');
+            const decrypt = buf => {
+                const decipher = crypto.createDecipheriv('aes-128-cbc', encKey, encIv);
+                decipher.setAutoPadding(false);
+                let plain = Buffer.concat([decipher.update(buf), decipher.final()]);
+                const pad = plain[plain.length - 1];
+                if (pad > 0 && pad <= 16) plain = plain.slice(0, plain.length - pad);
+                return plain.toString('utf8');
+            };
+            const candidates = [];
+            if (raw.length && raw.length % 16 === 0) candidates.push(raw);
+            const b64 = Buffer.from(text.trim(), 'base64');
+            if (b64.length && b64.length % 16 === 0 && !candidates.length) candidates.push(b64);
+            text = '';
+            for (const buf of candidates) {
+                try {
+                    const plain = decrypt(buf).replace(/^\s+/, '');
+                    if (plain[0] === '{') { text = plain; break; }
+                } catch (_) {}
+            }
+            if (!text) return '';
         }
-        const dfid = str(obj(obj(JSON.parse(text)).data).dfid);
-        if (!dfid) throw new Error('酷狗注册失败');
-        this.id.dfid = dfid; this.saveId();
-        return dfid;
+        let parsed = null;
+        try { parsed = JSON.parse(text); } catch (_) { return ''; }
+        return str(obj(obj(parsed).data).dfid);
     }
     async links(cand, mode, retried) {
         const dfid = await this.register();
@@ -239,9 +347,22 @@ class Kuwo {
         return arr(root.abslist).map(it => {
             const o = obj(it);
             const rid = str(o.DC_TARGETID) || str(o.MUSICRID).replace(/^MUSIC_/, '');
+            const minfo = str(o.MINFO) || str(o.N_MINFO);
+            // MINFO segments look like "format:flac,bitrate:2000,size:25.3Mb":
+            // the expected size gates truncated downloads (95% rule).
+            let sqsize = 0;
+            minfo.split(';').forEach((seg) => {
+                if (!/format:\s*flac/i.test(seg)) return;
+                const m = /size:([0-9.]+)\s*(mb|kb|b)?/i.exec(seg);
+                if (!m) return;
+                const v = parseFloat(m[1]), unit = (m[2] || 'b').toLowerCase();
+                if (isFinite(v) && v > 0)
+                    sqsize = Math.round(v * (unit === 'kb' ? 1024 :
+                        unit === 'mb' ? 1024 * 1024 : 1));
+            });
             return { source: '酷我', title: str(o.NAME) || str(o.SONGNAME),
                 artist: str(o.ARTIST).replace(/\\u0026/g, '&'), duration: num(o.DURATION),
-                rid, minfo: str(o.MINFO) || str(o.N_MINFO) };
+                rid, minfo, sqsize };
         }).filter(c => c.title && c.rid && (lossy || c.minfo.indexOf('format:flac') >= 0));
     }
     async links(cand) { return this.linksBr(cand, ['2000kflac', '4000kflac'], 'flac'); }
@@ -280,11 +401,17 @@ class Migu {
         return arr(root).map(it => {
             const o = obj(it);
             const formats = arr(o.audioFormats).map(f => str(obj(f).formatType));
+            let sqsize = 0;
+            arr(o.audioFormats).forEach((f) => {
+                const fo = obj(f);
+                const v = num(fo.size) || num(fo.fileSize) || num(fo.filesize);
+                if (v > sqsize) sqsize = v;
+            });
             const singers = arr(o.singerList).map(s => str(obj(s).name)).filter(Boolean);
             return { source: '咪咕', title: str(o.songName),
                 artist: singers.join('、') || str(o.songName), duration: num(o.duration),
                 resourceType: str(o.resourceType) || '2', copyrightId: str(o.copyrightId),
-                contentId: str(o.contentId), lossless: formats.indexOf('SQ') >= 0 || formats.indexOf('ZQ24') >= 0 };
+                contentId: str(o.contentId), sqsize, lossless: formats.indexOf('SQ') >= 0 || formats.indexOf('ZQ24') >= 0 };
         }).filter(c => c.title && c.contentId && (lossy || c.lossless));
     }
     async links(cand) {
@@ -345,17 +472,25 @@ class Sources {
      * same song from the other sources. Only bytes passing verifyFlac count.
      * onProgress(sourceName, got, total). Resolves { source, bits, rate, bytes }.
      */
-    async download(cand, destFile, onProgress, lossy) {
+    async download(cand, destFile, onProgress, lossy, token) {
         const tries = [cand].concat(cand.also || []);
         let lastError = lossy ? '没有有损音源' : '没有无损';
         for (const c of tries) {
+            if (token) token.throwIfCancelled();
             let links = [];
             try { links = lossy ? await this.byName[c.source].linksLossy(c)
                                 : await this.byName[c.source].links(c); }
-            catch (e) { lastError = c.source + '：' + (e.message || e); continue; }
+            catch (e) {
+                if (e && e.code === 'CANCELLED') throw e;
+                lastError = c.source + '：' + (e.message || e); continue;
+            }
             for (const link of links) {
+                if (token) token.throwIfCancelled();
                 const part = destFile + '.part';
-                let ws = null;
+                const child = createCancelToken();
+                let unregister = null;
+                if (token) unregister = token._register(() => child.cancel());
+                let ws = null, got = 0, total = 0;
                 try {
                     ws = fs.createWriteStream(part);
                     const done = new Promise((resolve, reject) => {
@@ -364,21 +499,34 @@ class Sources {
                     done.catch(() => {}); // awaited below; guard the throw-before-await path
                     const headers = c.source === '咪咕' ? MIGU_HEADERS : {};
                     const r = await this.up.request(link, { headers, streamTo: ws,
-                        timeoutMs: 120000, maxBody: 300 * 1024 * 1024,
-                        onProgress: (got, total) => onProgress && onProgress(c.source, got, total) });
+                        timeoutMs: 30000, deadlineMs: 240000, requireOk: true, token: child,
+                        maxBody: 300 * 1024 * 1024,
+                        onProgress: (g, t) => { got = g; if (t > 0) total = t;
+                            if (onProgress) onProgress(c.source, g, t); } });
                     ws.end(); await done;
                     if (r.status < 200 || r.status >= 300) throw new Error('HTTP ' + r.status);
+                    if (total > 0 && got !== total) throw new Error('下载不完整');
+                    const expected = lossy ? c.size : (c.sqsize || 0);
+                    if (expected > 0 && got < expected * 0.95) throw new Error('下载不完整');
                     const info = lossy ? verifyLossyFile(part, c.duration || cand.duration)
                                        : verifyFlacFile(part, c.duration || cand.duration);
                     if (!info) throw new Error(lossy ? '不是完整歌曲' : '不是真无损');
+                    // Chunked + no expected size: only the tail frame can
+                    // prove the song is whole (head check passes on a
+                    // half song). Known-size transfers use the 95% gate.
+                    if (!lossy && total === 0 && !(expected > 0) &&
+                        !verifyFlacTail(part)) throw new Error('下载不完整');
                     fs.renameSync(part, destFile);
+                    if (unregister) unregister();
                     return { source: c.source, bits: info.bits, rate: info.rate, seconds: info.seconds,
                         bytes: fs.statSync(destFile).size,
                         kind: lossy ? 'lossy' : 'flac' };
                 } catch (e) {
-                    lastError = c.source + '：' + (e.message || e);
+                    if (unregister) unregister();
                     if (ws) try { ws.destroy(); } catch (_) {}
                     try { fs.unlinkSync(part); } catch (_) {}
+                    if ((token && token.cancelled) || (e && e.code === 'CANCELLED')) throw e;
+                    lastError = c.source + '：' + (e.message || e);
                 }
             }
         }
@@ -386,5 +534,5 @@ class Sources {
     }
 }
 
-module.exports = { Sources, verifyFlacHead, verifyFlacFile, verifyLossyHead, verifyLossyFile,
+module.exports = { Sources, verifyFlacHead, verifyFlacFile, verifyFlacTail, verifyLossyHead, verifyLossyFile,
     fits, matchKey, MIGU_HEADERS };

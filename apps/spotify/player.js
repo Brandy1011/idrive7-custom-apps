@@ -47,6 +47,10 @@ class Player {
         this.watchTimer = null;
         this.uncertain = false;
         this._playGen = 0;
+        this.pauseIntent = false; // user paused during start: never kick PLAY
+        this.observeMs = (opts && opts.observeMs) || 6000;
+        this.kickAtMs = (opts && opts.kickAtMs) || 2000;
+        this.sampleMs = (opts && opts.sampleMs) || 250;
     }
     call(p, m, a) { return this.signals.call(p, m, a || {}, T); }
     ourLinkId() { return this.owner ? this.owner.id : this.foreign; }
@@ -135,6 +139,85 @@ class Player {
             return tm && Number.isFinite(tm.elapsed) ? tm.elapsed : null;
         } catch (_) { return null; }
     }
+    async playerState() {
+        try {
+            const st = await this.player.getValue('playerState', 1500);
+            return st === undefined || st === null ? null :
+                JSON.stringify(st).slice(0, 120);
+        } catch (_) { return null; }
+    }
+    // The MediaPlayer enum is PLAYER_STATE_PLAY / _PAUSE / _STOP (numeric
+    // 1 / 3 / 2), never "PLAYING"/"PAUSED" (online_lossless car finding).
+    statePlaying(state) {
+        return !!state && (/PLAYER_STATE_PLAY\b/.test(state) ||
+            /PLAYING/.test(state) || state === '1');
+    }
+    statePaused(state) {
+        return !!state && (/PLAYER_STATE_PAUSE/.test(state) ||
+            /PAUSED/.test(state) || state === '3');
+    }
+    /** Pause intent during start/download: pause now if sounding, and the
+     *  observe loop must not kick PLAY against the user's pause. */
+    setPauseIntent(on) {
+        this.pauseIntent = !!on;
+        if (on && this.current && !this.current.pausedAt) {
+            this.current.pausedAt = Date.now();
+            this.button('PAUSE').catch(() => {});
+        }
+    }
+    /**
+     * Watch the player clock for proof of playback (ack). The PLAY kick is
+     * only sent when the player does not report itself playing and the
+     * user has not paused: a blind PLAY could toggle a live start off.
+     * Returns { proof, elapsed, state, samples }.
+     */
+    async observe(current, gen) {
+        const cur = current || this.current;
+        const durationSec = cur && cur.durationSec > 0 ? cur.durationSec : 0;
+        const endMs = durationSec > 0 ? durationSec * 1000 : Infinity;
+        let last = null, elapsed = null, state = null, kicked = 0, advancing = false;
+        const samples = [];
+        for (let t = 0; t < this.observeMs && !this.playerError; t += this.sampleMs) {
+            if (gen !== undefined && gen !== this._playGen)
+                return { proof: false, superseded: true, elapsed, state, samples };
+            await delay(this.sampleMs);
+            if (gen !== undefined && gen !== this._playGen)
+                return { proof: false, superseded: true, elapsed, state, samples };
+            const now = await this.playerTime();
+            samples.push(now);
+            if (now !== null && last !== null && now > last && now < endMs) {
+                advancing = true;
+                if (!this.pauseIntent)
+                    return { proof: true, elapsed: now, state, samples };
+            }
+            elapsed = now;
+            last = now;
+            if (this.pauseIntent) {
+                // Paused on purpose: a paused player that had started (or
+                // reports PAUSE) is proof enough; silence in STOP is not.
+                state = await this.playerState();
+                if (advancing || this.statePaused(state))
+                    return { proof: true, elapsed, state, samples };
+                continue;
+            }
+            if (t + this.sampleMs >= this.kickAtMs && kicked === 0) {
+                kicked = 1;
+                state = await this.playerState();
+                if (!this.statePlaying(state) || this.statePaused(state))
+                    await this.button('PLAY');
+                else kicked = 2; // already playing: never toggle it off
+            } else if (kicked === 1 && t + this.sampleMs >= this.kickAtMs * 2.5) {
+                kicked = 2;
+                state = await this.playerState();
+                if (!this.statePlaying(state) || this.statePaused(state))
+                    await this.button('PLAY');
+            }
+        }
+        if (!state) state = await this.playerState();
+        if (advancing && elapsed !== null && elapsed < endMs)
+            return { proof: true, elapsed, state, samples };
+        return { proof: false, elapsed, state, samples };
+    }
     /**
      * Play a cached audio file (FLAC or MP3). Resolves once the player clock is seen moving
      * (or after a grace period without error); rejects with a Chinese reason.
@@ -142,67 +225,91 @@ class Player {
     async play(file, durationSec) {
         if (this.uncertain) throw new Error('音频通道此前未确认，请重启应用');
         const gen = ++this._playGen;
-        await this.stop(false, true);
-        if (gen !== this._playGen) return false;
+        const stale = () => gen !== this._playGen;
+        // Switching tracks must not STOP first: after a STOP the player
+        // needs the file again and a playFile sent into the STOP
+        // transition is swallowed (EntError OK, state stays STOP, clock
+        // never moves - online_lossless cached-song finding). playFile
+        // itself supersedes the current item; the previous staged file
+        // is kept until the new start is proven.
+        clearInterval(this.watchTimer); this.watchTimer = null;
+        const prev = this.current;
+        this.current = null;
+        const dropPrev = () => {
+            if (!prev) return;
+            try { fs.unlinkSync(prev.tmpFile); } catch (_) {}
+            try { fs.rmdirSync(prev.tmpDir); } catch (_) {}
+        };
         await this.proxies();
         await this.ensureIds();
-        const staged = this.stage(file);
-        this.playerError = null;
-        this.current = { file, tmpFile: staged.target, tmpDir: staged.dir,
-            startedAt: Date.now(), pausedAt: 0, pausedTotal: 0, durationSec: durationSec || 0 };
-        // Connection order differs per channel in the reports: Overlay wants
-        // playFile-then-connect, RideTube's Media channel connect-then-playFile.
-        // Try late-connect first; if the clock never moves, retry the other way.
-        let proof = false;
+        if (stale()) { dropPrev(); throw new Error('已切歌'); }
+        this.current = { file, tmpFile: null, tmpDir: null,
+            startedAt: Date.now(), pausedAt: 0, pausedTotal: 0,
+            durationSec: durationSec || 0 };
+        // Connection order differs per channel in the reports: try
+        // playFile-then-connect first, then connect-first. Either way
+        // playback is only claimed when the clock actually advances
+        // (ack) - a silent start rejects so the caller can fall back
+        // FLAC -> domestic lossy -> Connect instead of faking 播放中.
+        let lastWhy = '';
         for (const late of [true, false]) {
+            if (stale()) { dropPrev(); throw new Error('已切歌'); }
             this.playerError = null;
+            this.unstage();
+            let staged;
+            try { staged = this.stage(file); }
+            catch (e) { lastWhy = '暂存失败：' + (e.message || e); continue; }
+            this.current.tmpFile = staged.target;
+            this.current.tmpDir = staged.dir;
+            this.current.pausedAt = 0;
+            this.current.pausedTotal = 0;
             if (!late) {
-                await this.button('STOP');
                 try { await this.link(); } catch (e) { this.log.warn('[lossless] link: ' + e.message); }
             }
+            if (stale()) { dropPrev(); throw new Error('已切歌'); }
             let played;
             try { played = await this.call(this.player, 'playFile', { path: staged.target, languageCode: 0 }); }
             catch (e) { played = { error: e.message }; }
             if (!playerOk(played)) {
-                const why = played && (played.EntError || played.error) || '未知';
-                if (late) { this.log.warn('[lossless] playFile refused (' + why + '), retrying connect-first'); continue; }
-                await this.stop(false, true);
-                throw new Error('宝马播放器拒绝了文件（' + why + '）');
+                lastWhy = '宝马播放器拒绝了文件（' +
+                    ((played && (played.EntError || played.error)) || '未知') + '）';
+                if (late) { this.log.warn('[lossless] ' + lastWhy + ', retrying connect-first'); continue; }
+                break;
             }
             if (late) {
                 try { await this.link(); } catch (e) { this.log.warn('[lossless] link: ' + e.message); }
             }
-            if (gen !== this._playGen) return false;
+            if (stale()) { dropPrev(); throw new Error('已切歌'); }
             this.current.startedAt = Date.now();
-            let last = null;
-            for (let t = 0; t < 3000 && !this.playerError && !proof; t += 500) {
-                await delay(500);
-                const now = await this.playerTime();
-                if (now !== null && last !== null && now > last) proof = true;
-                if (!proof && t === 500) await this.button('PLAY');
-                last = now;
+            if (this.pauseIntent) this.setPauseIntent(true);
+            const seen = await this.observe(this.current, gen);
+            if (stale() || seen.superseded) { dropPrev(); throw new Error('已切歌'); }
+            if (seen.proof) {
+                if (!this.pauseIntent)
+                    this.current.startedAt = Date.now() - (seen.elapsed || 0);
+                dropPrev();
+                this.watch();
+                return true;
             }
-            if (proof) break;
-            if (late) this.log.warn('[lossless] clock still, retrying connect-first');
+            lastWhy = this.playerError ?
+                '宝马播放器报错：' + (typeof this.playerError === 'object' ?
+                    JSON.stringify(this.playerError).slice(0, 120) : String(this.playerError)) :
+                '宝马播放器没出声（时钟不动）';
+            this.log.warn('[lossless] attempt late=' + late + ' failed: ' + lastWhy +
+                ' state=' + seen.state + ' samples=' + seen.samples.join(','));
         }
-        if (this.playerError) {
-            const why = typeof this.playerError === 'object' ?
-                JSON.stringify(this.playerError).slice(0, 120) : String(this.playerError);
-            await this.stop(false, true);
-            throw new Error('宝马播放器报错：' + why);
-        }
-        if (gen !== this._playGen) return false;
-        if (!proof) this.log.warn('[lossless] player clock not seen moving; leaving it playing');
-        this.watch();
-        return proof;
+        dropPrev();
+        if (!stale()) await this.stop(false, true);
+        throw new Error(lastWhy || '宝马播放器没出声（时钟不动）');
     }
     watch() {
         clearInterval(this.watchTimer);
+        const cur = this.current;
         this.watchTimer = setInterval(async () => {
-            if (!this.current || this.current.pausedAt) return;
+            if (!cur || this.current !== cur || cur.pausedAt) return;
             if (this.playerError) {
                 const cb = this.onEnded; await this.stop(false);
-                if (cb) cb(new Error('播放出错'));
+                if (cb && this.current !== cur) cb(new Error('播放出错'));
                 return;
             }
             // fallback preemption check if the AM events never arrive
@@ -234,11 +341,13 @@ class Player {
     get playing() { return !!this.current && !this.current.pausedAt; }
     get paused() { return !!this.current && !!this.current.pausedAt; }
     async pause() {
+        this.pauseIntent = true;
         if (!this.current || this.current.pausedAt) return;
         await this.button('PAUSE');
         this.current.pausedAt = Date.now();
     }
     async resume() {
+        this.pauseIntent = false;
         if (!this.current || !this.current.pausedAt) return;
         await this.button('PLAY');
         this.current.pausedTotal += Date.now() - this.current.pausedAt;

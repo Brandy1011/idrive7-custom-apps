@@ -43,6 +43,30 @@ function publicIpv4(ip) {
     return true;
 }
 function fail(code, message) { const e = new Error(message); e.code = code; return e; }
+function cancelledError() { return fail('CANCELLED', '已取消'); }
+function createCancelToken() {
+    const token = {
+        cancelled: false,
+        _aborters: [],
+        cancel: function () {
+            if (token.cancelled) return;
+            token.cancelled = true;
+            const aborters = token._aborters.slice();
+            token._aborters.length = 0;
+            aborters.forEach(function (fn) { try { fn(); } catch (_) {} });
+        },
+        _register: function (fn) {
+            if (token.cancelled) { try { fn(); } catch (_) {} return function () {}; }
+            token._aborters.push(fn);
+            return function () {
+                const i = token._aborters.indexOf(fn);
+                if (i >= 0) token._aborters.splice(i, 1);
+            };
+        },
+        throwIfCancelled: function () { if (token.cancelled) throw cancelledError(); },
+    };
+    return token;
+}
 
 class Uplink {
     constructor(dataDir, log, options) {
@@ -90,13 +114,16 @@ class Uplink {
     }
     /**
      * One HTTP(S) request to a public host. opts: { method, headers, body,
-     * timeoutMs, maxBody, streamTo (fs.WriteStream), onProgress(got,total) }.
+     * timeoutMs, maxBody, streamTo (fs.WriteStream), onProgress(got,total),
+     * token (createCancelToken: cancel destroys the request at once),
+     * requireOk (never stream an HTTP error body into a download file) }.
      * Follows up to 5 redirects. Resolves { status, headers, body(Buffer|null),
      * bytes } — body is null when streamed to a file.
      */
     async request(url, opts, redirects) {
         opts = opts || {};
         redirects = redirects || 0;
+        if (opts.token) opts.token.throwIfCancelled();
         let u;
         try { u = urlLib.parse(url); if (!u.protocol || !u.hostname) throw new Error('bad'); } catch (_) { throw fail('BAD_URL', '地址无效'); }
         if (u.protocol !== 'http:' && u.protocol !== 'https:') throw fail('BAD_URL', '地址无效');
@@ -107,6 +134,7 @@ class Uplink {
         const lease = this.ownLease();
         if (!lease) throw fail('NO_UPLINK', this.status());
         const address = await this._address(host, lease);
+        if (opts.token) opts.token.throwIfCancelled();
         const headers = Object.assign({ 'User-Agent': UA, Accept: '*/*' }, opts.headers || {},
             { Host: host, Connection: 'close' });
         const body = opts.body === undefined || opts.body === null ? null :
@@ -114,24 +142,36 @@ class Uplink {
         if (body) headers['Content-Length'] = body.length;
         const lib = u.protocol === 'https:' ? https : http;
         const result = await new Promise((resolve, reject) => {
-            let settled = false, size = 0;
+            let settled = false, size = 0, unregister = null;
             const chunks = [];
-            const finish = (error, value) => { if (!settled) { settled = true; error ? reject(error) : resolve(value); } };
+            const finish = (error, value) => {
+                if (settled) return;
+                settled = true;
+                if (unregister) unregister();
+                error ? reject(error) : resolve(value);
+            };
             const req = lib.request({ host: address, port, servername: host, agent: false,
                 method: opts.method || 'GET', path: (u.pathname || '/') + (u.search || ''), headers,
                 rejectUnauthorized: true }, res => {
                 const total = Number(res.headers['content-length']) || 0;
                 const isRedirect = res.headers.location &&
                     [301, 302, 303, 307, 308].indexOf(res.statusCode) >= 0 && redirects < 5;
+                if (opts.requireOk && !isRedirect &&
+                    (res.statusCode < 200 || res.statusCode >= 300)) {
+                    try { res.destroy(); } catch (_) {}
+                    try { req.destroy(); } catch (_) {}
+                    return finish(fail('HTTP', 'HTTP ' + res.statusCode));
+                }
                 res.on('data', part => {
-                    if (isRedirect) return; // redirect body must not land in the download file
+                    if (settled || isRedirect) return; // redirect body must not land in the download file
                     size += part.length;
                     if (opts.maxBody && size > opts.maxBody) { req.destroy(); return finish(fail('TOO_LARGE', '文件太大')); }
-                    if (opts.streamTo) { if (!opts.streamTo.write(part)) { res.pause(); opts.streamTo.once('drain', () => res.resume()); } }
+                    if (opts.streamTo) { if (!opts.streamTo.write(part)) { res.pause(); opts.streamTo.once('drain', () => { if (!settled) res.resume(); }); } }
                     else chunks.push(part);
                     if (opts.onProgress) { try { opts.onProgress(size, total); } catch (_) {} }
                 });
                 res.on('end', () => {
+                    if (settled) return;
                     // A body shorter than Content-Length is a truncated file,
                     // not a song: reject instead of caching half a FLAC.
                     if (!isRedirect && total > 0 && size < total)
@@ -139,14 +179,24 @@ class Uplink {
                     finish(null, { status: res.statusCode, headers: res.headers,
                         body: opts.streamTo ? null : Buffer.concat(chunks), bytes: size });
                 });
-                res.on('error', e => finish(e));
+                res.on('error', e => finish(opts.token && opts.token.cancelled ? cancelledError() : e));
+                res.on('aborted', () => finish(opts.token && opts.token.cancelled ?
+                    cancelledError() : fail('TRUNCATED', '下载不完整')));
             });
+            if (opts.token) unregister = opts.token._register(() => {
+                try { req.destroy(); } catch (_) {}
+                finish(cancelledError());
+            });
+            if (settled) return;
             if (opts.streamTo) opts.streamTo.once('error', e => { req.destroy(); finish(e); });
             const deadline = setTimeout(() => { req.destroy(); finish(fail('TIMEOUT', '请求超时')); }, (opts.timeoutMs || 25000) * 4);
             const clearDeadline = () => clearTimeout(deadline);
             req.on('close', clearDeadline);
             req.setTimeout(opts.timeoutMs || 25000, () => { req.destroy(); finish(fail('TIMEOUT', '请求超时')); });
-            req.on('error', e => { this.cache.delete(host); finish(e); });
+            req.on('error', e => {
+                this.cache.delete(host);
+                finish(opts.token && opts.token.cancelled ? cancelledError() : e);
+            });
             if (body) req.write(body);
             req.end();
         }).catch(error => { this.lastError = String(error.code || error.message || error); throw error; });
@@ -168,4 +218,4 @@ class Uplink {
     }
 }
 
-module.exports = { Uplink, publicIpv4, validDns, UA };
+module.exports = { Uplink, publicIpv4, validDns, UA, createCancelToken, cancelledError };

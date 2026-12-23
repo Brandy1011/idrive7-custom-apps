@@ -204,7 +204,7 @@ mgu.run({
         /* Steering wheel: only while the car player sounds (otherwise the
            wheel controls CarPlay natively and we must not double-act). */
         const mfl = createMfl((act) => {
-            if (settings.get('mfl') === 'off' || !spotify.losslessMode) return;
+            if (settings.get('mfl') === 'off' || !(spotify.losslessMode || spotify._losslessBusy)) return;
             log.info('Spotify MFL: ' + act);
             if (act === 'next') runBusy('transport', () => spotify.nextTrack(), 'next');
             else if (act === 'prev') runBusy('transport', () => spotify.prevTrack(), 'prev');

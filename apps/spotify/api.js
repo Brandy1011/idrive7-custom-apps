@@ -1243,17 +1243,20 @@ class SpotifyClient {
             });
         }
 
-        // Player state at the "Playback sync rate" setting (1 to 10 s), devices every 5 s (or the sync
-        // rate, if slower). tick() runs from the render loop, which runs only while the Spotify screen
-        // is shown: nothing is polled in the background.
+        // Polling costs phone-hotspot data: player state only while the
+        // app is on screen (at the sync-rate setting), devices only on
+        // screen too. In the background the only poll left is a slow
+        // mutual-pause check while the car player itself sounds.
         const syncMs = this.syncMs();
-        if (this.token && now - this.lastSync > syncMs - 50 && !this.syncing) {
+        const onScreen = !this.isOnScreen || this.isOnScreen();
+        const pollMs = onScreen ? syncMs : (this.losslessMode ? 15000 : 0);
+        if (this.token && pollMs > 0 && now - this.lastSync > pollMs - 50 && !this.syncing) {
             this.lastSync = now;
             this.syncing = true;
             const done = () => { this.syncing = false; };
             this.pollPlayer().then(done, done);
         }
-        if (this.token && now - this.lastDeviceSync > Math.max(5000, syncMs) && !this.syncingDevices) {
+        if (this.token && onScreen && now - this.lastDeviceSync > Math.max(5000, syncMs) && !this.syncingDevices) {
             this.lastDeviceSync = now;
             this.syncingDevices = true;
             const done = () => { this.syncingDevices = false; };
@@ -1261,13 +1264,13 @@ class SpotifyClient {
         }
 
         // Retry playlists if online and authenticated, but none loaded yet
-        if (this.token && this.playlists.length === 0 && !this.isLoadingPlaylists && (now - this.lastPlaylistsFetch > 10000)) {
+        if (this.token && onScreen && this.playlists.length === 0 && !this.isLoadingPlaylists && (now - this.lastPlaylistsFetch > 10000)) {
             this.lastPlaylistsFetch = now;
             this.fetchPlaylists().catch(() => {});
         }
 
         // Retry liked songs if online and authenticated, but none loaded yet
-        if (this.token && this.likedSongs.length === 0 && !this.isLoadingLiked && (now - this.lastLikedFetch > 10000)) {
+        if (this.token && onScreen && this.likedSongs.length === 0 && !this.isLoadingLiked && (now - this.lastLikedFetch > 10000)) {
             this.lastLikedFetch = now;
             this.fetchLikedSongs().catch(() => {});
         }
@@ -1382,17 +1385,30 @@ class SpotifyClient {
     /* The commands below return a promise that settles when Spotify has answered (never rejects):
      * the screen shows the button busy until then. */
     togglePlay() {
-        if (this.losslessMode && this.lossless) {
-            if (this.lossless.playing) {
-                this.isPlaying = false;
-                return this.lossless.pause();
-            }
-            this.isPlaying = true;
-            this.lastTickTime = Date.now();
-            this._losslessStartedAt = Date.now();
-            this._remoteSample = null;
-            if (this.token) this._request('PUT', '/v1/me/player/pause').catch(() => {});
-            return this.lossless.resume();
+        if (this.lossless && (this.losslessMode || this._losslessBusy)) {
+            // Downloading/starting: the play key is pause/resume intent
+            // for the car track, never a Connect play that loses it.
+            return this.lossless.togglePauseIntent().then((r) => {
+                if (r === 'paused') this.isPlaying = false;
+                else if (r === 'flac' || r === 'lossy') {
+                    this.losslessMode = true;
+                    this.carQuality = r;
+                    this.isPlaying = true;
+                    this.progressMs = 0;
+                    this.lastTickTime = Date.now();
+                    this._losslessStartedAt = Date.now();
+                    this._remoteSample = null;
+                    if (this.token) this._request('PUT', '/v1/me/player/pause').catch(() => {});
+                } else if (r === 'resumed') {
+                    this.isPlaying = true;
+                    this.lastTickTime = Date.now();
+                    this._losslessStartedAt = Date.now();
+                    this._remoteSample = null;
+                    if (this.losslessMode && this.token)
+                        this._request('PUT', '/v1/me/player/pause').catch(() => {});
+                }
+                return r;
+            }).catch((e) => { this._fail('Play', e); });
         }
         return this.isPlaying ? this.pause() : this.play();
     }
@@ -1437,7 +1453,7 @@ class SpotifyClient {
 
     /** Tap an Up Next song: keep the queue it came from, don't collapse to a single song. */
     playUpcomingTrack(trk) {
-        if (this.losslessMode && this._losslessQueue && trk) {
+        if ((this.losslessMode || this._losslessBusy) && this._losslessQueue && trk) {
             const q = this._losslessQueue;
             const idx = q.list.findIndex((x, i) => i !== q.index && x.id === trk.id);
             if (idx >= 0) return this._playQueueIndex(idx);
@@ -1446,7 +1462,7 @@ class SpotifyClient {
     }
 
     nextTrack() {
-        if (this.losslessMode && this._losslessQueue) {
+        if ((this.losslessMode || this._losslessBusy) && this._losslessQueue) {
             return this._playQueueIndex(this._queueNextIndex(false));
         }
         if (this.isOnline) {
@@ -1468,7 +1484,7 @@ class SpotifyClient {
     }
 
     prevTrack() {
-        if (this.losslessMode && this._losslessQueue) {
+        if ((this.losslessMode || this._losslessBusy) && this._losslessQueue) {
             const q = this._losslessQueue;
             let idx = q.index;
             if (this.progressMs <= 3000) {
@@ -1624,14 +1640,22 @@ class SpotifyClient {
         try {
             if (this.losslessMode && this.currentTrack) {
                 const t = this.currentTrack;
-                fs.writeFileSync(f + '.tmp', JSON.stringify({
+                const tmp = f + '.tmp-' + process.pid;
+                fs.writeFileSync(tmp, JSON.stringify({
                     source: 'spotify-lossless', id: t.id || '', title: t.title || '',
                     artist: t.artist || '', album: t.album || '',
                     durationMs: t.durationMs || 0, progressMs: Math.round(this.progressMs || 0),
                     playing: !!this.isPlaying, at: now,
                 }));
-                fs.renameSync(f + '.tmp', f);
-            } else if (fs.existsSync(f)) fs.unlinkSync(f);
+                fs.renameSync(tmp, f);
+            } else if (fs.existsSync(f)) {
+                // Only remove our own file: deleting unconditionally every
+                // second killed cluster lyrics for 无损音乐/DTS playback.
+                let own = false;
+                try { own = JSON.parse(fs.readFileSync(f, 'utf8')).source === 'spotify-lossless'; }
+                catch (_) {}
+                if (own) fs.unlinkSync(f);
+            }
         } catch (_) {}
     }
 
@@ -1663,6 +1687,16 @@ class SpotifyClient {
         try { ok = await this.lossless.play(track, { lossy }); }
         finally { this._losslessBusy--; }
         if (ok === 'superseded') return; // newer tap owns playback; no Connect double-play
+        if (ok === 'paused') {
+            // User paused during download/start: car mode owns the keys,
+            // nothing sounds, Connect must not take over.
+            this.losslessMode = true;
+            const pend = this.lossless.pending;
+            this.carQuality = pend && pend.hit ? (pend.hit.kind || 'flac') : this.carQuality;
+            this.isPlaying = false;
+            this.notify('已暂停');
+            return;
+        }
         if (ok && this._remoteStartedAt && this._remoteStartedAt > tapAt) {
             // CarPlay/the phone started while this was downloading: it wins
             this.log.info('Spotify: remote playback started during download, car player yields');
